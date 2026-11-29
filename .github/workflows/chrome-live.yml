@@ -2,7 +2,7 @@ name: Chrome live migration acceptance
 on:
   push:
     branches: ['refactor/browser-engine']
-    paths: ['browser-migration/tests/live-acceptance.cjs', '.github/workflows/chrome-live.yml']
+    paths: ['browser-migration/run-task.cjs', 'browser-migration/chrome-adapter.cjs', 'browser-migration/extension/dom-core.js', 'browser-migration/tests/live-acceptance.cjs', '.github/workflows/chrome-live.yml']
   workflow_dispatch:
 permissions:
   contents: read
