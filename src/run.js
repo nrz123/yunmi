@@ -9,6 +9,7 @@ class Run extends require('events').EventEmitter {
         this.id = id
         this.win = win
         this.bounds = bounds ? bounds : { x: 0, y: 0, width: 1185, height: 762 }
+        this.pendingOperations = new Set()
         this.data = []
         this.head = []
         this.stepMap = {}
@@ -39,12 +40,14 @@ class Run extends require('events').EventEmitter {
         this.log('stop')
         this.isStop = true
         this.reject && this.reject()
+        for (const cancel of [...this.pendingOperations]) cancel()
     }
     senddata = () => this.data.map(d => d.value).find(d => d) && this.emit('data', this.head.map(h => {
         let d = this.data.find(d => d.key == h.key)
         return { value: d ? d.value : '', ...h }
     }))
     clear = () => {
+        for (const cancel of [...this.pendingOperations]) cancel()
         clearTimeout(this.timeout)
         clearTimeout(this.exectimeout)
         clearTimeout(this.entertimeout)
@@ -86,96 +89,109 @@ class Run extends require('events').EventEmitter {
         this.win && !this.win.isDestroyed() && this.win.contentView.addChildView(this.view)
         this.view.setBounds(this.bounds)
     }
-    exec = (script, view) => new Promise(resolve => {
-        this.log('exec')
-        if (!view) view = this.view
-        let listener = null
-        let end = ret => {
-            view.webContents.removeListener('ipc-message', listener)
-            clearTimeout(this.exectimeout)
-            this.log('execend')
-            resolve(ret)
+    // Each operation owns its timers and listeners. No implicit page reloads.
+    exec = (script, view = this.view) => new Promise((resolve, reject) => {
+        const wc = view.webContents
+        let timer, settled = false
+        const finish = (error, value) => {
+            if (settled) return
+            settled = true
+            clearTimeout(timer)
+            wc.removeListener('ipc-message', heartbeat)
+            wc.removeListener('destroyed', destroyed)
+            this.pendingOperations.delete(cancel)
+            error ? reject(error) : resolve(value)
         }
-        listener = (event, channel) => {
-            if (channel == 'refresh') {
-                clearTimeout(this.exectimeout)
-                this.exectimeout = setTimeout(end, 12000)
-            }
+        const cancel = () => finish(new Error('EXEC_CANCELLED'))
+        const destroyed = () => finish(new Error('PAGE_DESTROYED'))
+        const heartbeat = (event, channel) => {
+            if (channel !== 'refresh') return
+            clearTimeout(timer)
+            timer = setTimeout(() => finish(new Error('EXEC_TIMEOUT')), 12000)
         }
-        listener(null, 'refresh')
-        view.webContents.on('ipc-message', listener)
-        view.webContents.executeJavaScript(script).then(end)
+        this.pendingOperations.add(cancel)
+        wc.on('ipc-message', heartbeat)
+        wc.once('destroyed', destroyed)
+        heartbeat(null, 'refresh')
+        Promise.resolve().then(() => wc.executeJavaScript(script)).then(
+            value => finish(null, value), error => finish(error)
+        )
     })
-    waitFinish = (time, next) => new Promise(resolve => {
-        this.log('wait:' + time)
-        let view = this.view
-        let removeListener = () => {
-            clearTimeout(this.timeout)
-            if (!view.webContents) return
-            view.webContents.setWindowOpenHandler(detail => {
-                return { action: 'deny' }
-            })
-            view.webContents.removeAllListeners('did-start-loading')
-            view.webContents.removeAllListeners('did-stop-loading')
-            view.webContents.removeAllListeners('dom-ready')
-            view.webContents.removeAllListeners('did-navigate-in-page')
-            view.webContents.removeAllListeners('did-fail-load')
+    waitFinish = (time, next, deadline) => new Promise(resolve => {
+        const view = this.view
+        const wc = view.webContents
+        const idleMs = Math.max(0, Number(time) || 0) * 1000
+        deadline = deadline || Date.now() + Math.max(60000, idleMs)
+        let idleTimer, quietTimer, deadlineTimer, settled = false, ready = false
+        const cleanup = () => {
+            clearTimeout(idleTimer)
+            clearTimeout(quietTimer)
+            clearTimeout(deadlineTimer)
+            wc.removeListener('did-start-loading', loading)
+            wc.removeListener('did-stop-loading', stopped)
+            wc.removeListener('dom-ready', domReady)
+            wc.removeListener('did-navigate-in-page', inPage)
+            wc.removeListener('did-fail-load', failed)
+            wc.removeListener('destroyed', destroyed)
+            if (!wc.isDestroyed()) wc.setWindowOpenHandler(() => ({ action: 'deny' }))
         }
-        let end = error => {
-            removeListener()
-            next && view != this.view && view.webContents && view.webContents.destroy()
-            this.log('error:' + error)
+        const finish = (error, navigated = false) => {
+            if (settled) return
+            settled = true
+            cleanup()
+            this.pendingOperations.delete(cancel)
+            if (navigated) this.XPath = undefined
+            if (next && view !== this.view && !wc.isDestroyed()) wc.destroy()
             resolve(error)
         }
-        let loadfinish = error => {
-            this.XPath = undefined
-            end(error)
+        const cancel = () => finish('cancelled')
+        const destroyed = () => finish('destroyed')
+        const quiet = (delay, error) => {
+            clearTimeout(idleTimer)
+            clearTimeout(quietTimer)
+            quietTimer = setTimeout(() => finish(error, true), delay)
         }
-        let ready
-        view.webContents.setWindowOpenHandler(detail => {
+        const loading = () => {
+            ready = false
+            clearTimeout(idleTimer)
+            clearTimeout(quietTimer)
+        }
+        const stopped = () => quiet(ready ? 1000 : 4000)
+        const domReady = () => { ready = true; quiet(1000) }
+        const inPage = (event, url, isMainFrame) => {
+            if (isMainFrame !== false) domReady()
+        }
+        const failed = (event, error, description, url, isMainFrame) => {
+            if (isMainFrame && error !== -3) quiet(1000, error)
+        }
+        this.pendingOperations.add(cancel)
+        wc.on('did-start-loading', loading)
+        wc.on('did-stop-loading', stopped)
+        wc.on('dom-ready', domReady)
+        wc.on('did-navigate-in-page', inPage)
+        wc.on('did-fail-load', failed)
+        wc.once('destroyed', destroyed)
+        wc.setWindowOpenHandler(detail => {
             if (this.win && !this.win.isDestroyed()) {
-                this.bounds = this.view.getBounds()
-                this.win.contentView.removeChildView(this.view)
+                this.bounds = view.getBounds()
+                this.win.contentView.removeChildView(view)
             }
-            removeListener()
+            cleanup()
             this.initView()
             const { url, referrer, postBody } = detail
             const loadOptions = { httpReferrer: referrer }
             if (postBody != null) {
                 const { data, contentType, boundary } = postBody
                 loadOptions.postData = data
-                loadOptions.extraHeaders = `content-type: ${contentType}; boundary=${boundary}`
+                loadOptions.extraHeaders = 'content-type: ' + contentType + '; boundary=' + boundary
             }
-            this.waitFinish(time, true).then(loadfinish)
-            this.view.webContents.loadURL(url, loadOptions)
+            this.waitFinish(time, true, deadline).then(error => finish(error, true))
+            this.view.webContents.loadURL(url, loadOptions).catch(error => this.log(error))
             return { action: 'deny' }
         })
-        view.webContents.on('did-start-loading', () => {
-            clearTimeout(this.timeout)
-            this.timeout = setTimeout(() => this.view.webContents.reload(), 10000)
-        })
-        view.webContents.on('did-stop-loading', () => {
-            clearTimeout(this.timeout)
-            this.timeout = setTimeout(loadfinish, ready ? 1000 : 4000)
-        })
-        view.webContents.on('dom-ready', () => {
-            ready = true
-            clearTimeout(this.timeout)
-            this.timeout = setTimeout(loadfinish, 1000)
-        })
-        view.webContents.on('did-navigate-in-page', () => {
-            ready = true
-            clearTimeout(this.timeout)
-            this.timeout = setTimeout(loadfinish, 1000)
-        })
-        view.webContents.on('did-fail-load', (event, error, errorDescription, validatedURL, isMainFrame, frameProcessId, frameRoutingId) => {
-            if (isMainFrame) {
-                clearTimeout(this.timeout)
-                this.timeout = setTimeout(loadfinish, 1000, error)
-            }
-        })
-        clearTimeout(this.timeout)
-        this.timeout = setTimeout(end, time * 1000, 'timeout')
+        deadlineTimer = setTimeout(() => finish('timeout'), Math.max(0, deadline - Date.now()))
+        if (wc.isLoadingMainFrame && wc.isLoadingMainFrame()) loading()
+        else idleTimer = setTimeout(() => finish('timeout'), idleMs)
     })
     enterText = (text, enter) => new Promise(resolve => {
         this.log('enterText:' + text)
@@ -285,14 +301,14 @@ class Run extends require('events').EventEmitter {
                             step.NewPage && this.initView()
                             let recursion = this.recursion
                             this.recursion = step.recursion = value.recursion ? value.recursion : 0
-                            this.waitFinish(step.WaitSeconds == null ? 3 : step.WaitSeconds).then(error => error == 'timeout' ? loop() : this.isStop || this.runSteps(step.steps).then(setReject).then(ret => {
+                            this.waitFinish(step.WaitSeconds == null ? 3 : step.WaitSeconds).then(error => error != null ? reject(new Error('NAVIGATION_FAILED: ' + error)) : this.isStop || this.runSteps(step.steps).then(setReject).then(ret => {
                                 this.recursion = recursion
                                 step.recursion = 0
                                 this.log(ret)
                                 ret == 'Break' ? resolve() : loop()
                             }).catch(reject))
                             this.log('open:' + value.value)
-                            this.view.webContents.loadURL(value.value)
+                            this.view.webContents.loadURL(value.value).catch(error => this.log(error))
                         } else if (step.nodeName == 'EnterTextAction') {
                             this.log('xpah:' + [this.XPath, step.XPath].join(''))
                             let XPathBase64 = base64Encode([this.XPath, step.XPath].join(''))

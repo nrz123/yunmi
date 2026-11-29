@@ -1,0 +1,48 @@
+name: Reliability tests
+on:
+  push:
+    branches: ['test/reliability-ci']
+  pull_request:
+    branches: ['main']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Syntax and deterministic regression tests
+        run: |
+          node --check src/run.js
+          set -o pipefail
+          node --test tests/reliability.test.cjs | tee test-results.tap
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unit-results
+          path: test-results.tap
+  chromium:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install isolated test runtime
+        run: npm install --prefix "$RUNNER_TEMP/yunmi-test" --no-save --no-package-lock electron@36.5.0 urlencode@2.0.0
+      - name: Local Electron integration tests
+        run: |
+          export NODE_PATH="$RUNNER_TEMP/yunmi-test/node_modules"
+          set -o pipefail
+          xvfb-run -a "$RUNNER_TEMP/yunmi-test/node_modules/.bin/electron" --no-sandbox tests/electron-reliability.cjs 2>&1 | tee chromium-results.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chromium-results
+          path: chromium-results.txt
