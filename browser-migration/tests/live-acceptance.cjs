@@ -1,0 +1,42 @@
+// Read-only live acceptance test on the public ToScrape sandbox.
+const {ChromeAdapter}=require('../chrome-adapter.cjs')
+const {run}=require('../run-task.cjs')
+const fs=require('node:fs')
+const assert=require('node:assert/strict')
+const report=[]
+const cases=[
+ {name:'static-books',url:'https://books.toscrape.com/',list:"//article[contains(concat(' ',normalize-space(@class),' '),' product_pod ')]",field:'/h3/a',expected:20},
+ {name:'javascript-quotes',url:'https://quotes.toscrape.com/js/',list:"//div[contains(concat(' ',normalize-space(@class),' '),' quote ')]",field:"/span[contains(concat(' ',normalize-space(@class),' '),' text ')]",expected:10},
+ {name:'delayed-quotes',url:'https://quotes.toscrape.com/js-delayed/',list:"//div[contains(concat(' ',normalize-space(@class),' '),' quote ')]",field:"/span[contains(concat(' ',normalize-space(@class),' '),' text ')]",expected:10}
+]
+async function main(){
+ const adapter=new ChromeAdapter()
+ try{
+  await adapter.start({headless:true,channel:'chrome'})
+  console.log('browser-version='+adapter.browser.version())
+  async function check(spec,reload=false){
+   const row={name:reload?'refresh-delayed-quotes':spec.name,url:spec.url,expected:spec.expected}
+   report.push(row)
+   const start=Date.now()
+   try{
+    if(reload) await adapter.reload()
+    else await adapter.open(spec.url)
+    row.domReadyMs=Date.now()-start
+    row.countAtDomReady=await adapter.page.locator('xpath='+spec.list).count()
+    const steps=[{nodeName:'LoopAction',List:[{value:spec.list}],steps:[{nodeName:'ExtractDataAction',List:[{key:'field',type:'Text',XPath:spec.field}]}]}]
+    const records=await run(steps,adapter)
+    row.elapsedMs=Date.now()-start
+    row.count=records.length
+    row.nonempty=records.filter(r=>r[0]?.value?.trim()).length
+    row.unique=new Set(records.map(r=>r[0]?.value)).size
+    row.status=row.count===spec.expected&&row.nonempty===spec.expected&&row.unique===spec.expected?'PASS':'FAIL'
+   }catch(e){row.elapsedMs=Date.now()-start;row.status='ERROR';row.error=String(e).slice(0,1000)}
+   console.log(JSON.stringify(row))
+   fs.writeFileSync('live-migration-results.json',JSON.stringify(report,null,2))
+  }
+  for(const spec of cases)await check(spec)
+  if(report[2].status==='PASS')await check(cases[2],true)
+  assert.ok(report.length===4&&report.every(r=>r.status==='PASS'),'Live test did not satisfy expected counts; inspect report')
+ }finally{await adapter.close()}
+}
+main().catch(e=>{console.error(e);fs.writeFileSync('live-migration-results.json',JSON.stringify(report,null,2));process.exitCode=1})

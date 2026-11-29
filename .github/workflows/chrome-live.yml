@@ -1,0 +1,36 @@
+name: Chrome live migration acceptance
+on:
+  push:
+    branches: ['refactor/browser-engine']
+    paths: ['browser-migration/tests/live-acceptance.cjs', '.github/workflows/chrome-live.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: browser-migration
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - name: Verify installed Google Chrome
+        run: |
+          if ! command -v google-chrome >/dev/null; then npx playwright install chrome; fi
+          google-chrome --version
+      - name: Live read-only migration checks
+        run: |
+          set -o pipefail
+          timeout 300s node tests/live-acceptance.cjs 2>&1 | tee live-migration.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-migration-results
+          path: |
+            browser-migration/live-migration-results.json
+            browser-migration/live-migration.log
