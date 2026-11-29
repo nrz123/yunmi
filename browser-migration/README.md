@@ -8,7 +8,7 @@ cd browser-migration
 npm install
 node run-task.cjs path/to/task.json
 ```
-Supports NavigateAction, LoopAction and ExtractDataAction with ordinary URL/title/text/HTML/attribute/image/direct media URL extraction. No append, recursion, regex transforms, cookie/session import or full workflow parity yet. Waits for DOM attachment, not a proof of nonempty/stable data. ChromeAdapter exposes click and fill for later workflow integration; no automatic replay of side-effecting operations.
+The interpreter now handles all 11 action names, including bounded waits, nested branch/loop control, cookie lists supplied by the user, and text/regex/append data handling. Some variants remain intentionally unsupported: NewPage/popup workflows, full task-specific data lookup without an injected checkData provider, legacy arbitrary property editing, protected/streaming media, proxy/custom UA and exact recursion equivalence. Cancellation is checked between operations and during explicit waits; no automatic repeat of side-effecting actions. Test evidence, not action-name coverage, determines parity.
 
 ## Chrome extension
 Open chrome://extensions, enable developer mode, load unpacked `browser-migration/extension`, click toolbar icon on an authorized HTTP(S) page, then Start. Select elements and copy old-format XPath JSON. No broad host permissions. Re-enable manually after reload. Sidebar isn't full Yunmi UI and does not yet connect to native service. Use only pages you have permission to access.

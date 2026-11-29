@@ -32,7 +32,7 @@ test('shared DOM and legacy task in real Chromium, including async data and relo
         assert.equal(await adapter.page.evaluate(xpath=>YunmiDOM.create().getNodes(xpath)[0].textContent,selection.absXPaths[0]),'Alpha')
         await adapter.reload()
         await adapter.waitForElement('(//article)[1]')
-        const data=await run([{nodeName:'NavigateAction',List:[{value:url}],steps:[{nodeName:'LoopAction',List:[{value:'//article'}],steps:[{nodeName:'ExtractDataAction',List:[{type:'Text',XPath:'/h2'}]}]}]}],adapter)
+        const data=await run([{nodeName:'NavigateAction',List:[{value:url}],steps:[{nodeName:'LoopAction',List:[{value:'//article'}],steps:[{nodeName:'ExtractDataAction',List:[{key:'letter',type:'Text',XPath:'/h2'}]}]}]}],adapter)
         assert.deepEqual(data.map(r=>r[0].value),['Alpha','Beta'])
         await assert.rejects(run([{nodeName:'UnknownAction'}],adapter),/Unsupported/)
         assert.equal(await adapter.page.evaluate(()=>typeof YunmiDOM.create),'function')
