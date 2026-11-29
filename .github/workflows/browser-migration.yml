@@ -1,0 +1,38 @@
+name: Browser migration regression
+on:
+  push:
+    branches: ['refactor/browser-engine']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  chromium:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: browser-migration
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Playwright
+        run: npm install --no-audit --no-fund
+      - name: Install standard Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Verify shared core and run regression
+        run: |
+          node --check extension/dom-core.js
+          node --check ../src/preload.js
+          node --check extension/content.js
+          node --check extension/panel.js
+          node --check chrome-adapter.cjs
+          node --check run-task.cjs
+          set -o pipefail
+          npm test | tee results.tap
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: migration-results
+          path: browser-migration/results.tap

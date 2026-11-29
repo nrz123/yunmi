@@ -1,0 +1,29 @@
+const test=require('node:test')
+const assert=require('node:assert/strict')
+const http=require('node:http')
+const {ChromeAdapter}=require('../chrome-adapter.cjs')
+const {run}=require('../run-task.cjs')
+test('shared DOM and legacy task in real Chromium, including async data and reload',async()=>{
+    const server=http.createServer((req,res)=>{
+        res.setHeader('Content-Type','text/html; charset=utf-8')
+        res.end(`<title>Yunmi fixture</title><main id="root"></main><script>setTimeout(()=>{document.querySelector("main").innerHTML='<article><h2>Alpha</h2></article><article><h2>Beta</h2></article><input id="field"><button id="btn">click</button>'},600)</script>`)
+    })
+    await new Promise(r=>server.listen(0,'127.0.0.1',r))
+    const adapter=new ChromeAdapter()
+    try {
+        await adapter.start({headless:true,channel:''})
+        const url='http://127.0.0.1:'+server.address().port
+        await adapter.open(url)
+        await adapter.waitForElement('//article/h2')
+        assert.equal((await adapter.extract([{type:'Text',XPath:'(//h2)[1]'}]))[0].value,'Alpha')
+        assert.equal((await adapter.xpaths(['//article'])).length,2)
+        await adapter.fill('//input','hello')
+        assert.equal(await adapter.page.locator('input').inputValue(),'hello')
+        await adapter.reload()
+        await adapter.waitForElement('//article')
+        const data=await run([{nodeName:'LoopAction',List:[{value:'//article'}],steps:[{nodeName:'ExtractDataAction',List:[{type:'Text',XPath:'/h2'}]}]}],adapter)
+        assert.deepEqual(data.map(r=>r[0].value),['Alpha','Beta'])
+        await assert.rejects(run([{nodeName:'UnknownAction'}],adapter),/Unsupported/)
+        assert.equal(await adapter.page.evaluate(()=>typeof YunmiDOM.create),'function')
+    } finally {await adapter.close();await new Promise(r=>server.close(r))}
+})

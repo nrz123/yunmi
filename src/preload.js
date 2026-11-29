@@ -1,17 +1,9 @@
+/* Generated from browser-migration/extension/dom-core.js. */
 const { ipcRenderer } = require('electron')
-delete window.process
-window.chrome = { runtime: {} }
-Object.defineProperty(navigator, 'webdriver', { get: () => false })
-Object.defineProperty(navigator, 'platform', { get: () => 'Win32' })
-Object.defineProperty(navigator, 'vendor', { get: () => 'Google Inc.' })
-Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 8 })
-Object.defineProperty(navigator, 'deviceMemory', { get: () => 8 })
-const getParameter = WebGLRenderingContext.prototype.getParameter
-WebGLRenderingContext.prototype.getParameter = function (param) {
-    if (param === 37445) return 'Intel Inc.'
-    if (param === 37446) return 'Intel Iris OpenGL Engine'
-    return getParameter.call(this, param)
-}
+/* Shared DOM implementation, no privileged browser APIs or browser identity changes. */
+(function (global) {
+'use strict'
+function create(emit = () => {}) {
 const getNodes = xpath => {
     let result = document.evaluate(xpath, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null)
     let arr = []
@@ -43,6 +35,7 @@ let toXPath = XPath => {
     if (s) xs.push(s)
     return xs.join('')
 }
+let paused = false
 let selects = new Set()
 let similarity = new Set()
 let absXPaths = []
@@ -90,8 +83,9 @@ let stopevent = e => {
     return false
 }
 let mouseover = e => {
-    if (!document.browserMode) {
+    if (!paused) {
         let target = e.target
+        if (!(target instanceof Element) || target.getRootNode() !== document) return
         if (target && !selects.has(target)) {
             if (!similarity.has(target)) target.cssText = target.style.cssText
             target.style.cssText = target.cssText + 'background-image: radial-gradient(ellipse, rgba(51, 186, 255, 0.5), rgba(71, 180, 234, 0.5));'
@@ -100,8 +94,9 @@ let mouseover = e => {
     }
 }
 let mouseout = e => {
-    if (!document.browserMode) {
+    if (!paused) {
         let target = e.target
+        if (!(target instanceof Element) || target.getRootNode() !== document) return
         if (target && !selects.has(target)) {
             target.style.cssText = target.cssText + (similarity.has(target) ? 'background-color:#FFEDED;outline:1px #FF5050 dashed;' : '')
         }
@@ -109,11 +104,13 @@ let mouseout = e => {
     }
 }
 let click = e => {
-    if (!document.browserMode) {
+    if (!paused) {
         let target = e.target
+        if (!(target instanceof Element) || target.getRootNode() !== document) return
         stopevent(e)
         if (!selects.has(target)) {
             selects.add(target)
+            if (typeof target.cssText !== 'string') target.cssText = target.style.cssText
             target.style.cssText = target.cssText + 'background-color:#E5F5E9;outline:1px #00A23B solid;'
             let XPath = nodeXPath(target)
             if (similarity.has(target)) {
@@ -172,7 +169,7 @@ let click = e => {
                     })
                 }
             }
-            ipcRenderer.send('XPath', { absXPaths: absXPaths.map(abs => toXPath(abs)), loopXPath: toXPath(loopXPath), relXPaths: relXPaths.map(rel => toXPath(rel)), useLoop: useLoop })
+            emit( { absXPaths: absXPaths.map(abs => toXPath(abs)), loopXPath: toXPath(loopXPath), relXPaths: relXPaths.map(rel => toXPath(rel)), useLoop: useLoop })
         }
         return false
     }
@@ -204,173 +201,90 @@ let clearListener = document => {
     clear()
     removeListener(document)
 }
-let base64Decode = s => s ? decodeURIComponent(window.atob(s)) : ''
-function e() {
-    return (((1 + Math.random()) * 0x10000) | 0).toString(16).substring(1);
+
+function absolute(node) {
+    return nodeXPath(node).map(part => '/' + part.tagName + '[' + part.index + ']').join('')
 }
-function guid() {
-    return (e() + e() + e() + e() + e() + e() + e() + e());
+function xpaths(list) {
+    return [...new Set(list.flatMap(x => x ? getNodes(x).filter(n => n.nodeType === 1).map(absolute) : []))]
 }
-let uMap = {}
-let createObjectURL = URL.createObjectURL
-URL.createObjectURL = function (obj) {
-    let url = createObjectURL.apply(this, arguments)
-    if (obj instanceof MediaSource) {
-        let fid = uMap[url] = guid()
-        let addSourceBuffer = obj.addSourceBuffer
-        obj.addSourceBuffer = function (mimeType) {
-            let sb = addSourceBuffer.apply(this, arguments)
-            let uid = guid()
-            let appendBuffer = sb.appendBuffer
-            sb.appendBuffer = function (source) {
-                ipcRenderer.sendSync('video', fid, uid, mimeType, source)
-                return appendBuffer.apply(this, arguments)
-            }
-            return sb
-        }
-        let isTypeSupported = obj.isTypeSupported
-        obj.isTypeSupported = function (mimeType) {
-            if (mimeType.includes("mp4a.40.5")) {
-                console.warn("Blocking HE-AAC, forcing fallback to AAC-LC");
-                return false
-            }
-            return isTypeSupported.apply(this, arguments)
-        }
-    }
-    return url
+function image(node) {
+    const canvas = document.createElement('canvas')
+    canvas.width = node.naturalWidth || node.videoWidth || 0
+    canvas.height = node.naturalHeight || node.videoHeight || 0
+    if (!canvas.width || !canvas.height) throw new Error('MEDIA_NOT_READY')
+    canvas.getContext('2d').drawImage(node, 0, 0)
+    return canvas.toDataURL()
 }
-window.runApi = {
-    SetListener: () => setListener(document),
-    ClearListener: () => clearListener(document),
-    Clear: () => clear(),
-    XPaths: ListBase64 => {
-        let List = JSON.parse(base64Decode(ListBase64))
-        let XPaths = []
-        List.forEach(XPath => XPath ? XPaths.push(...getNodes(XPath).map(node => {
-            let x = ''
-            for (let p = node; p != document; p = p.parentNode) {
-                let children = p.parentNode.children
-                let index = 1
-                for (let i = 0; i < children.length; i++) {
-                    if (children[i] == p) break
-                    if (children[i].tagName == p.tagName) index++
-                }
-                x = '/' + p.tagName + '[' + index + ']' + x
-            }
-            return x
-        })) : undefined)
-        return XPaths
-    },
-    Edit: (ListBase64, XPathBase64) => {
-        let node = getNodes(base64Decode(XPathBase64))[0]
-        if (!node) return
-        JSON.parse(base64Decode(ListBase64)).forEach(item => { node[item.name] = item.value })
-    },
-    Datas: (ListBase64, XPathBase64, reqType) => Promise.all(JSON.parse(base64Decode(ListBase64)).map(async extract => {
-        let XPath = base64Decode(XPathBase64)
-        let value = ''
-        let valueType = 'value'
-        let type = extract.type
-        switch (type) {
-            case 'URL': value = window.location.href; break
-            case 'Source': value = document.documentElement.outerHTML; break
-            case 'Value': value = extract.value; break
-            case 'Title': value = document.title; break
-            case 'Time': value = Date(); break
-            default: {
-                let node = getNodes([XPath, extract.XPath].join(''))[0]
-                if (node) {
-                    switch (type) {
-                        case 'Text': value = node.innerText; break
-                        case 'IMG': {
-                            if (node.tagName == 'IMG') {
-                                let canvas = document.createElement('canvas')
-                                canvas.height = node.naturalHeight
-                                canvas.width = node.naturalWidth
-                                canvas.getContext('2d').drawImage(node, 0, 0)
-                                value = canvas.toDataURL()
-                            } else if (node.tagName == 'VIDEO') {
-                                let canvas = document.createElement('canvas')
-                                canvas.height = node.videoHeight
-                                canvas.width = node.videoWidth
-                                canvas.getContext('2d').drawImage(node, 0, 0)
-                                value = canvas.toDataURL()
-                            } else {
-                                value = ''
-                            }
-                        } break
-                        case 'VIDEO': {
-                            if (node.tagName == 'IMG') {
-                                let canvas = document.createElement('canvas')
-                                canvas.height = node.naturalHeight
-                                canvas.width = node.naturalWidth
-                                canvas.getContext('2d').drawImage(node, 0, 0)
-                                value = canvas.toDataURL()
-                            } else if (node.tagName == 'VIDEO') {
-                                value = node.src
-                                if (!value) {
-                                    for (let childNode of node.childNodes) {
-                                        if (childNode.tagName == 'SOURCE') {
-                                            value = childNode.src
-                                            if (value) break
-                                        }
-                                    }
-                                }
-                                if (reqType != 'preview') {
-                                    if (value.startsWith('blob:')) {
-                                        value = uMap[value]
-                                        if (value) {
-                                            let time = 0
-                                            let interval = setInterval(() => {
-                                                ipcRenderer.send('refresh')
-                                                node.play()
-                                                let t = node.buffered.end(0)
-                                                if (t - time > 2) {
-                                                    time = t
-                                                    node.currentTime = time - 2
-                                                }
-                                            }, 1000)
-                                            await new Promise(resolve => {
-                                                node.addEventListener('ended', resolve, false)
-                                            })
-                                            ipcRenderer.send('videoend', value)
-                                            clearInterval(interval)
-                                            value = value + '/0.mp4'
-                                        }
-                                    }
-                                }
-                            } else {
-                                value = ''
-                            }
-                        } break
+function extract(fields, scope = '') {
+    return fields.map(field => {
+        let value = '', status = 'ok'
+        try {
+            switch(field.type) {
+                case 'URL': value = location.href; break
+                case 'Source': value = document.documentElement.outerHTML; break
+                case 'Title': value = document.title; break
+                case 'Time': value = Date(); break
+                case 'Value': value = field.value; break
+                default: {
+                    const node = getNodes(scope + (field.XPath || ''))[0]
+                    if (!node) { status = 'not_found'; break }
+                    switch(field.type) {
+                        case 'Text': value = node.innerText ?? node.textContent; break
                         case 'Html': value = node.outerHTML; break
-                        default: value = node.getAttribute(type); break
+                        case 'IMG': value = image(node); break
+                        case 'VIDEO': {
+                            if (node.tagName === 'IMG') value = image(node)
+                            else {
+                                const src = node.currentSrc || node.src || node.querySelector('source')?.src || ''
+                                if (/^https?:/.test(src)) value = src
+                                else status = 'unsupported_media'
+                            }
+                            break
+                        }
+                        default: value = node.getAttribute(field.type); break
                     }
                 }
-            }; break
-        }
-        if (typeof (value) != 'string') value = ''
-        return { ...extract, value: value, valueType: valueType }
-    })),
-    Opera: (XPathBase64, operasBase64) => {
-        let XPath = base64Decode(XPathBase64)
-        let operas = JSON.parse(base64Decode(operasBase64))
-        let node = getNodes(XPath)[0]
-        if (!node) return
-        document.browserMode = true
-        let focusevent = document.createEvent("HTMLEvents")
-        focusevent.initEvent("focus", true, false)
-        node.dispatchEvent(focusevent)
-        operas.forEach(opera => {
-            let e = document.createEvent("MouseEvents")
-            e.initEvent(opera, true, true)
-            node.dispatchEvent(e)
-        })
-        node.focus()
-        document.browserMode = false
+            }
+        } catch(error) { status = 'error'; return {...field,value:'',valueType:'value',status,error:String(error.message||error)} }
+        return {...field,value:typeof value==='string'?value:'',valueType:'value',status}
+    })
+}
+function edit(list, xpath) {
+    const node = getNodes(xpath)[0]
+    if (!node) return false
+    const allowed = new Set(['value','checked','selected','disabled','readOnly','textContent','innerText','scrollTop','scrollLeft'])
+    for (const item of list) {
+        if (!allowed.has(item.name)) throw new Error('UNSUPPORTED_EDIT: '+item.name)
+        node[item.name] = item.value
     }
+    return true
+}
+function operate(xpath, events) {
+    const node = getNodes(xpath)[0]
+    if (!node) return false
+    paused = true
+    try {
+        node.dispatchEvent(new Event('focus',{bubbles:false}))
+        for (const event of events) node.dispatchEvent(new MouseEvent(event,{bubbles:true,cancelable:true}))
+        node.focus?.()
+        return true
+    } finally {paused=false}
+}
+return {getNodes,nodeXPath,toXPath,xpaths,extract,edit,operate,
+    start:()=>setListener(document),stop:()=>clearListener(document),clear}
+}
+global.YunmiDOM = Object.freeze({create})
+})(globalThis)
+
+const dom = globalThis.YunmiDOM.create(data=>ipcRenderer.send('XPath',data))
+const decode = value=>value?decodeURIComponent(atob(value)):''
+window.runApi = {
+    SetListener:dom.start, ClearListener:dom.stop, Clear:dom.clear,
+    XPaths:list=>dom.xpaths(JSON.parse(decode(list))),
+    Edit:(list,xpath)=>dom.edit(JSON.parse(decode(list)),decode(xpath)),
+    Datas:(list,xpath)=>dom.extract(JSON.parse(decode(list)),decode(xpath)),
+    Opera:(xpath,events)=>dom.operate(decode(xpath),JSON.parse(decode(events)))
 }
 ipcRenderer.send('setListener')
-window.onload = () => {
-    ipcRenderer.send('setListener')
-}
+window.addEventListener('load',()=>ipcRenderer.send('setListener'))
