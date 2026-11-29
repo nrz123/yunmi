@@ -22,7 +22,10 @@ class ChromeAdapter {
     async waitForElement(xpath,timeout=30000){await this.locator(xpath).waitFor({state:'attached',timeout})}
     async click(xpath){await this.locator(xpath).click()}
     async fill(xpath,text){await this.locator(xpath).fill(String(text))}
-    async xpaths(list){return this.page.evaluate(list=>YunmiDOM.create().xpaths(list),list)}
+    async xpaths(list){
+        for(const xpath of list)if(xpath)await this.locator(xpath).first().waitFor({state:'attached',timeout:30000})
+        return this.page.evaluate(list=>YunmiDOM.create().xpaths(list),list)
+    }
     async extract(fields,scope='') {
         const nonDom=new Set(['URL','Source','Value','Title','Time'])
         for(const field of fields)if(!nonDom.has(field.type)){

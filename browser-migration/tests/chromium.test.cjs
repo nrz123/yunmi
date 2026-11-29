@@ -14,14 +14,25 @@ test('shared DOM and legacy task in real Chromium, including async data and relo
         await adapter.start({headless:true,channel:''})
         const url='http://127.0.0.1:'+server.address().port
         await adapter.open(url)
-        await adapter.waitForElement('//article/h2')
+        await adapter.waitForElement('(//article/h2)[1]')
         assert.equal((await adapter.extract([{type:'Text',XPath:'(//h2)[1]'}]))[0].value,'Alpha')
         assert.equal((await adapter.xpaths(['//article'])).length,2)
         await adapter.fill('//input','hello')
         assert.equal(await adapter.page.locator('input').inputValue(),'hello')
+        await adapter.click('//button')
+        const selection=await adapter.page.evaluate(()=>{
+            let result
+            const picker=YunmiDOM.create(value=>result=value)
+            picker.start()
+            document.querySelector('h2').dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}))
+            picker.stop()
+            return result
+        })
+        assert.equal(selection.absXPaths.length,1)
+        assert.equal(await adapter.page.evaluate(xpath=>YunmiDOM.create().getNodes(xpath)[0].textContent,selection.absXPaths[0]),'Alpha')
         await adapter.reload()
-        await adapter.waitForElement('//article')
-        const data=await run([{nodeName:'LoopAction',List:[{value:'//article'}],steps:[{nodeName:'ExtractDataAction',List:[{type:'Text',XPath:'/h2'}]}]}],adapter)
+        await adapter.waitForElement('(//article)[1]')
+        const data=await run([{nodeName:'NavigateAction',List:[{value:url}],steps:[{nodeName:'LoopAction',List:[{value:'//article'}],steps:[{nodeName:'ExtractDataAction',List:[{type:'Text',XPath:'/h2'}]}]}]}],adapter)
         assert.deepEqual(data.map(r=>r[0].value),['Alpha','Beta'])
         await assert.rejects(run([{nodeName:'UnknownAction'}],adapter),/Unsupported/)
         assert.equal(await adapter.page.evaluate(()=>typeof YunmiDOM.create),'function')
