@@ -71,4 +71,6 @@ chrome.runtime.onMessage.addListener((message,sender)=>{
     }
 })
 
-document.querySelector('#editor').onclick=async()=>{try{const [tab]=await chrome.tabs.query({active:true,currentWindow:true});if(!tab?.id)throw Error('请先打开目标网页');await chrome.tabs.create({url:chrome.runtime.getURL('editor.html')+'?tab='+tab.id})}catch(e){status.textContent=e.message}}
+document.querySelector('#editor').onclick=async()=>{try{const [tab]=await chrome.tabs.query({active:true,currentWindow:true});if(!tab?.id)throw Error('请先打开目标网页');location.assign(chrome.runtime.getURL('editor.html')+'?tab='+tab.id)}catch(e){status.textContent=e.message}}
+
+document.querySelector('#editorWindow').onclick=async()=>{try{const [tab]=await chrome.tabs.query({active:true,currentWindow:true});if(!tab?.id)throw Error('请先打开目标网页');await chrome.windows.create({url:chrome.runtime.getURL('editor.html')+'?tab='+tab.id,type:'popup',width:1000,height:850})}catch(e){status.textContent=e.message}}

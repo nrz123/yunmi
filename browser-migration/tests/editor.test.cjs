@@ -19,7 +19,7 @@ test('React workflow editor renders all 11 original property panels and supports
   await p.getByRole('status').waitFor()
   await p.waitForFunction(()=>document.querySelector('[role=status]')?.textContent==='已绑定目标网页')
   await p.getByRole('switch').click()
-  await p.waitForFunction(()=>document.querySelector('[role=status]')?.textContent==='已绑定目标网页')
+  await p.waitForFunction(()=>document.querySelector('[role=status]')?.textContent==='编辑模式已启用')
   await tab.locator('h1').click()
   await p.getByRole('button',{name:'采集数据',exact:true}).click()
   await p.locator('.canvas .step').filter({hasText:'提取数据'}).waitFor()
