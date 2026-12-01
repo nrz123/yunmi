@@ -1,80 +1,126 @@
 const {chromium} = require('playwright')
 const path = require('node:path')
+function normalizeUrl(value){
+    let text=String(value||'').trim()
+    if(!/^https?:\/\//i.test(text))text='https://'+text
+    const url=new URL(text)
+    if(!['http:','https:'].includes(url.protocol)||url.username||url.password)throw new Error('INVALID_URL')
+    return url.href
+}
 class ChromeAdapter {
-    async start({headless=false,channel='chrome'}={}) {
-        this.browser=await chromium.launch({headless,...(channel?{channel}:{})})
+    async start({headless=false,channel='chrome',proxy}={}) {
+        const launch={headless}
+        if(channel)launch.channel=channel
+        if(proxy){
+            const url=new URL(proxy)
+            if(!['http:','https:','socks5:'].includes(url.protocol))throw new Error('UNSUPPORTED_PROXY_PROTOCOL')
+            launch.proxy={server:url.origin}
+            if(url.username)launch.proxy.username=decodeURIComponent(url.username)
+            if(url.password)launch.proxy.password=decodeURIComponent(url.password)
+        }
+        this.browser=await chromium.launch(launch)
         try {
-            this.context=await this.browser.newContext()
+            this.context=await this.browser.newContext({acceptDownloads:true})
             await this.context.addInitScript({path:path.join(__dirname,'extension/dom-core.js')})
             this.page=await this.context.newPage()
-            this.page.setDefaultTimeout(30000)
+            this.page.setDefaultTimeout(15000)
         }catch(e){await this.browser.close();throw e}
         return this
     }
-    async open(url) {
-        const parsed=new URL(url)
-        if(!['http:','https:'].includes(parsed.protocol))throw new Error('Unsupported URL scheme')
-        const response=await this.page.goto(url,{waitUntil:'domcontentloaded',timeout:60000})
-        if(response&&response.status()>=400)throw new Error('HTTP '+response.status())
+    async withNewPage(callback){
+        const previous=this.page
+        const page=await this.context.newPage()
+        page.setDefaultTimeout(15000)
+        this.page=page
+        try{return await callback()}
+        finally{if(!page.isClosed())await page.close();this.page=previous}
     }
-    async reload(){await this.page.reload({waitUntil:'domcontentloaded',timeout:60000})}
-    locator(xpath){if(!xpath)throw new Error('XPath required');return this.page.locator('xpath='+xpath)}
-    async waitForElement(xpath,timeout=30000){await this.locator(xpath).waitFor({state:'attached',timeout})}
-    async click(xpath,{button='left',waitSeconds=0}={}){
-        const oldUrl=this.page.url()
-        let navigated=false
-        const listener=frame=>{if(frame===this.page.mainFrame())navigated=true}
-        this.page.on('framenavigated',listener)
-        try{
-            await this.locator(xpath).click({button})
-            if(!navigated&&waitSeconds>0){
-                const ms=Math.min(60000,Math.max(0,Number(waitSeconds)*1000))
-                if(ms)await this.page.waitForEvent('framenavigated',{predicate:f=>f===this.page.mainFrame(),timeout:ms}).catch(e=>{if(e.name!=='TimeoutError')throw e})
-            }
-            return navigated||this.page.url()!==oldUrl
-        }finally{this.page.off('framenavigated',listener)}
+    locator(xpath){if(!xpath)throw new Error('XPATH_REQUIRED');return this.page.locator('xpath='+xpath).first()}
+    async waitForElement(xpath,timeout=5000){
+        if(!xpath)return false
+        try{await this.locator(xpath).waitFor({state:'attached',timeout});return true}
+        catch(e){if(e.name==='TimeoutError')return false;throw e}
     }
-    async press(xpath,key){await this.locator(xpath).press(key)}
-    async exists(xpath){return Boolean(await this.locator(xpath).count())}
+    async waitForStable(waitSeconds=3){
+        const timeout=Number(waitSeconds)
+        if(!Number.isFinite(timeout)||timeout<0)throw new Error('INVALID_WAIT')
+        if(timeout===0)return
+        const ms=Math.min(10000,timeout*1000)
+        await this.page.waitForLoadState('networkidle',{timeout:ms}).catch(e=>{if(e.name!=='TimeoutError'&&!/closed|navigat/i.test(e.message))throw e})
+    }
+    async open(value,{waitSeconds=3}={}){
+        const url=normalizeUrl(value)
+        const page=this.page
+        try{await page.goto(url,{waitUntil:'domcontentloaded',timeout:60000})}
+        catch(e){
+            if(page.isClosed()||!page.url()||page.url()==='about:blank')throw e
+            if(!/ERR_ABORTED|Navigation interrupted|frame was detached/i.test(e.message))throw e
+        }
+        await this.waitForStable(waitSeconds)
+        return page.url()
+    }
+    async reload(){await this.page.reload({waitUntil:'domcontentloaded',timeout:60000});await this.waitForStable(1)}
+    async click(xpath,{button='left',waitSeconds=3}={}){
+        const page=this.page,locator=this.locator(xpath)
+        await locator.waitFor({state:'visible',timeout:15000})
+        const ms=Math.min(30000,Math.max(0,Number(waitSeconds)*1000))
+        const nav=ms?page.waitForNavigation({waitUntil:'domcontentloaded',timeout:ms}).then(()=>true).catch(e=>{if(e.name==='TimeoutError'||/interrupted|closed|detached/i.test(e.message))return false;throw e}):Promise.resolve(false)
+        await locator.click({button,timeout:15000})
+        const navigated=await nav
+        if(navigated)await this.waitForStable(1)
+        return navigated
+    }
+    async press(xpath,key){await this.locator(xpath).press(key,{timeout:15000})}
+    async exists(xpath){if(!xpath)return false;return (await this.page.locator('xpath='+xpath).count())>0}
     async edit(list,xpath){
-        await this.waitForElement(xpath)
+        if(!(await this.waitForElement(xpath)))return false
         const ok=await this.page.evaluate(({list,xpath})=>YunmiDOM.create().edit(list,xpath),{list,xpath})
         if(!ok)throw new Error('EDIT_TARGET_MISSING')
+        return true
     }
+    async fill(xpath,text){await this.locator(xpath).fill(String(text),{timeout:15000})}
     async scroll(){await this.page.evaluate(()=>window.scrollBy(0,document.documentElement.clientHeight))}
-    async back(){await this.page.goBack({waitUntil:'domcontentloaded',timeout:60000})}
+    async back(){
+        await this.page.goBack({waitUntil:'domcontentloaded',timeout:60000}).catch(e=>{if(!/Timeout|interrupted/i.test(e.message))throw e})
+        await this.waitForStable(1)
+    }
     async setCookies(cookies,clear=false){
         if(!Array.isArray(cookies))throw new Error('COOKIE_LIST_REQUIRED')
         const normalized=cookies.map(c=>{
+            if(!c||!c.name)throw new Error('COOKIE_NAME_REQUIRED')
             const url=c.url?new URL(c.url):null
             if(url&&!['http:','https:'].includes(url.protocol))throw new Error('INVALID_COOKIE_URL')
             if(!url&&!c.domain)throw new Error('COOKIE_DOMAIN_REQUIRED')
+            const cookie={name:String(c.name),value:String(c.value??''),secure:Boolean(c.secure),httpOnly:Boolean(c.httpOnly),path:c.path||'/'}
+            if(c.domain&&!c.hostOnly)cookie.domain=c.domain
+            else if(url)cookie.url=url.origin
+            else cookie.domain=c.domain.replace(/^\./,'')
             const sameSite={strict:'Strict',lax:'Lax',no_restriction:'None',unspecified:undefined}[String(c.sameSite||'').toLowerCase()]
-            const cookie={name:String(c.name),value:String(c.value),secure:Boolean(c.secure),httpOnly:Boolean(c.httpOnly)}
-            if(c.domain&&!c.hostOnly){cookie.domain=c.domain;cookie.path=c.path||'/'}
-            else if(url){cookie.domain=url.hostname;cookie.path=c.path||'/'}
-            else {cookie.domain=c.domain.replace(/^\./,'');cookie.path=c.path||'/'}
-            if(c.expirationDate!=null&&!c.session)cookie.expires=Number(c.expirationDate)
             if(sameSite)cookie.sameSite=sameSite
+            if(c.expirationDate!=null&&!c.session)cookie.expires=Number(c.expirationDate)
             return cookie
         })
         if(clear)await this.context.clearCookies()
         if(normalized.length)await this.context.addCookies(normalized)
     }
-    async fill(xpath,text){await this.locator(xpath).fill(String(text))}
     async xpaths(list){
-        for(const xpath of list)if(xpath)await this.locator(xpath).first().waitFor({state:'attached',timeout:30000})
-        return this.page.evaluate(list=>YunmiDOM.create().xpaths(list),list)
+        const valid=(list||[]).filter(Boolean)
+        if(!valid.length)return []
+        const deadline=Date.now()+5000
+        let result=[]
+        do{
+            result=await this.page.evaluate(list=>YunmiDOM.create().xpaths(list),valid)
+            if(result.length)return result
+            if(Date.now()>=deadline)break
+            await this.page.waitForTimeout(200)
+        }while(!this.page.isClosed())
+        return result
     }
-    async extract(fields,scope='') {
-        const nonDom=new Set(['URL','Source','Value','Title','Time'])
-        for(const field of fields)if(!nonDom.has(field.type)){
-            await this.waitForElement(scope+(field.XPath||''))
-        }
-        const rows=await this.page.evaluate(({fields,scope})=>YunmiDOM.create().extract(fields,scope),{fields,scope})
-        if(rows.some(r=>r.status!=='ok'))throw new Error('EXTRACTION_FAILED: '+JSON.stringify(rows.map(({key,status,error})=>({key,status,error}))))
-        return rows
+    async extract(fields,scope=''){
+        const selectors=(fields||[]).filter(f=>!['URL','Source','Value','Title','Time'].includes(f.type)).map(f=>scope+(f.XPath||'')).filter(Boolean)
+        if(selectors.length)await this.xpaths(selectors)
+        return this.page.evaluate(({fields,scope})=>YunmiDOM.create().extract(fields,scope),{fields,scope})
     }
     async close(){await this.browser?.close()}
 }
-module.exports={ChromeAdapter}
+module.exports={ChromeAdapter,normalizeUrl}
