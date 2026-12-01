@@ -64,6 +64,9 @@ test('native protocol: authorize, save, list, load, run actual browser, persist 
         const page=await send(root,{type:'resultPage',id:run.resultId,offset:1,limit:1})
         assert.equal(page.rows.length,1)
         assert.equal(page.rows[0][0].value,'Beta')
+        const chunk=await send(root,{type:'resultChunk',id:run.resultId,offset:0,chunkSize:1024})
+        assert.equal(Buffer.from(chunk.chunk,'base64').toString('utf8').includes('Alpha'),true)
+        assert.equal(chunk.nextOffset>0,true)
         const persisted=JSON.parse(await fs.readFile(path.join(root,run.resultId+'-result.json'),'utf8'))
         assert.equal(persisted.rows.length,2)
     }finally{await new Promise(r=>server.close(r));await fs.rm(root,{recursive:true,force:true})}

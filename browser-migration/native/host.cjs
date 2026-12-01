@@ -110,6 +110,18 @@ async function dispatch(m,{signal,onProgress,abort}={}){
             const result=await read(m.id,'-result')
             return {resultId:result.id,assetCount:result.assetCount||0,downloadDir:result.downloadDir||'',warnings:result.warnings||[],...summary(result.rows)}
         }
+        case 'resultChunk':{
+            const target=filename(m.id,'-result')
+            const stat=await fs.stat(target)
+            const offset=Math.max(0,Math.floor(Number(m.offset)||0))
+            const size=Math.min(120*1024,Math.max(1024,Math.floor(Number(m.chunkSize)||120*1024)))
+            const handle=await fs.open(target,'r')
+            try{
+                const buffer=Buffer.alloc(size)
+                const {bytesRead}=await handle.read(buffer,0,size,offset)
+                return {resultId:m.id,offset,nextOffset:offset+bytesRead,totalBytes:stat.size,done:offset+bytesRead>=stat.size,chunk:buffer.subarray(0,bytesRead).toString('base64')}
+            }finally{await handle.close()}
+        }
         case 'resultPage':{
             const result=await read(m.id,'-result')
             const offset=Math.max(0,Math.floor(Number(m.offset)||0))
