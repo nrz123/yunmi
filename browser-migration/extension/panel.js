@@ -1,4 +1,4 @@
-let tabId, pageUrl, documentId, selection, savedId, busy=false, selecting=false
+let tabId, pageUrl, documentId, selection, savedId, latestResultId, busy=false, selecting=false
 const boundTab=Number(new URLSearchParams(location.search).get('tab'))||null
 let targetTab
 const output=document.querySelector('#output')
@@ -85,7 +85,7 @@ document.querySelector('#run').onclick=()=>action(async()=>{
     status.textContent='正在独立 Chrome 中运行...'
     const r=await native({type:'run',id:savedId},{onProgress:p=>{
         status.textContent='采集中：'+(p?.nodeName||'执行任务')+'（步骤 '+(p?.completed??0)+'）'
-    }});show(r);status.textContent='采集完成：'+r.count+' 条，本地结果编号 '+r.resultId
+    }});latestResultId=r.resultId;show(r);status.textContent='采集完成：'+r.count+' 条，本地结果编号 '+r.resultId
 })
 document.querySelector('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(output.value);status.textContent='已复制'}catch(e){status.textContent=e.message}}
 chrome.runtime.onMessage.addListener((message,sender)=>{
@@ -97,3 +97,5 @@ chrome.runtime.onMessage.addListener((message,sender)=>{
 document.querySelector('#editor').onclick=async()=>{try{const tab=await target();if(!tab?.id)throw Error('请先打开目标网页');location.assign(chrome.runtime.getURL('editor.html')+'?tab='+tab.id)}catch(e){status.textContent=e.message}}
 
 document.querySelector('#editorWindow').onclick=async()=>{try{const tab=await target();if(!tab?.id)throw Error('请先打开目标网页');await chrome.windows.create({url:chrome.runtime.getURL('editor.html')+'?tab='+tab.id,type:'popup',width:1000,height:850})}catch(e){status.textContent=e.message}}
+
+document.querySelector('#data').onclick=()=>chrome.tabs.create({url:chrome.runtime.getURL('data.html')+(latestResultId?'?id='+encodeURIComponent(latestResultId):'')}).catch(e=>status.textContent=e.message)

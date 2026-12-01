@@ -1,0 +1,122 @@
+import nativeClient from '../extension/native-client.js'
+import {columns,fieldIndex,cell,filterRows,matrix,csv} from './table-model.cjs'
+import ExcelJS from 'exceljs'
+const native=m=>nativeClient.request(m)
+const $=id=>document.getElementById(id)
+const state={result:null,revision:null,cols:[],selected:new Set(),page:0,historyOffset:0,historyTotal:0,busy:false}
+const size=25,historySize=30
+function status(message,error=false){$('status').textContent=message;$('status').classList.toggle('error',error)}
+function el(tag,text){const node=document.createElement(tag);if(text!=null)node.textContent=String(text);return node}
+function button(text,fn){const b=el('button',text);b.type='button';b.onclick=fn;return b}
+function filtered(){return filterRows(state.result?.rows||[],state.cols,$('search').value,$('field').value)}
+function updateButtons(){
+ const has=!!state.result
+ for(const id of ['refresh','csv','xlsx','json','delete','prev','next','selectPage','search','field','scope'])$(id).disabled=state.busy||!has
+ $('delete').disabled=state.busy||!state.selected.size
+ $('historyPrev').disabled=state.busy||state.historyOffset===0
+ $('historyNext').disabled=state.busy||state.historyOffset+historySize>=state.historyTotal
+ $('reload').disabled=state.busy
+ $('history').disabled=state.busy
+}
+async function action(fn){if(state.busy)return;state.busy=true;updateButtons();try{await fn()}catch(e){status(e.message==='RESULT_CHANGED'?'数据已被其他窗口修改，请刷新后重试':e.message==='RESULT_BUSY'?'数据文件正在编辑，请稍后刷新重试':e.message||String(e),true)}finally{state.busy=false;updateButtons();updatePagination()}}
+async function history(){
+ const r=await native({type:'listResults',offset:state.historyOffset,limit:historySize})
+ state.historyTotal=r.total
+ const select=$('history');select.replaceChildren(new Option('选择历史采集结果',''))
+ for(const item of r.results){
+  const label=item.error?'无法读取 · '+item.id: item.taskName+' · '+item.count+' 条 · '+new Date(item.createdAt).toLocaleString()
+  const option=new Option(label,item.id);option.disabled=!!item.error;select.add(option)
+ }
+ if(state.result&&Array.from(select.options).some(o=>o.value===state.result.id))select.value=state.result.id
+ $('historyCount').textContent='历史结果 '+r.total+' 次'
+}
+async function load(id){
+ status('正在读取完整采集结果…')
+ const chunks=[];let offset=0
+ while(true){
+  const p=await native({type:'resultChunk',id,offset,chunkSize:180*1024})
+  const bytes=Uint8Array.from(atob(p.chunk),c=>c.charCodeAt(0))
+  if(p.offset!==offset||p.nextOffset!==offset+bytes.length||p.totalBytes>22*1024*1024||(!p.done&&!bytes.length))throw Error('结果文件读取异常')
+  chunks.push(bytes);offset=p.nextOffset
+  if(p.done)break
+ }
+ const raw=await new Blob(chunks).arrayBuffer()
+ const r=JSON.parse(new TextDecoder().decode(raw))
+ if(r.id!==id||!Array.isArray(r.rows)||r.rows.some(row=>!Array.isArray(row)))throw Error('采集结果格式错误')
+ const hash=await crypto.subtle.digest('SHA-256',raw)
+ state.revision=Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('')
+ state.result=r;state.cols=columns(r.rows);state.selected.clear();state.page=0
+ $('search').value='';$('field').replaceChildren(new Option('所有字段',''))
+ for(const c of state.cols)$('field').add(new Option(c.label,c.id))
+ $('resultInfo').textContent=(r.taskName||'采集结果')+' · '+r.rows.length+' 条 · '+new Date(r.createdAt).toLocaleString()+' · '+id
+ $('media').textContent=r.downloadDir?'媒体目录：'+r.downloadDir:''
+ if(Array.from($('history').options).some(o=>o.value===id))$('history').value=id
+ render();status('已读取 '+r.rows.length+' 条完整数据')
+}
+function updatePagination(){
+ const rows=filtered(),pages=Math.max(1,Math.ceil(rows.length/size))
+ $('prev').disabled=state.busy||!state.result||state.page===0
+ $('next').disabled=state.busy||!state.result||state.page>=pages-1
+}
+function render(){
+ const rows=filtered(),pages=Math.max(1,Math.ceil(rows.length/size))
+ state.page=Math.max(0,Math.min(state.page,pages-1))
+ const visible=rows.slice(state.page*size,(state.page+1)*size)
+ $('stats').textContent='全部 '+(state.result?.rows.length||0)+' 条 / 匹配 '+rows.length+' 条 / 已选 '+state.selected.size+' 条'
+ $('page').textContent='第 '+(state.page+1)+' / '+pages+' 页'
+ const head=el('tr');head.append(el('th','选择'),el('th','序号'));for(const c of state.cols)head.append(el('th',c.label))
+ $('thead').replaceChildren(head);$('tbody').replaceChildren()
+ for(const {row,index} of visible){
+  const tr=el('tr'),td=el('td'),check=el('input');check.type='checkbox';check.checked=state.selected.has(index);check.setAttribute('aria-label','选择第 '+(index+1)+' 行')
+  check.onchange=()=>{check.checked?state.selected.add(index):state.selected.delete(index);render()}
+  td.append(check);tr.append(td,el('td',index+1))
+  for(const col of state.cols){
+   const f=fieldIndex(row,col),value=cell(row,col),cellTd=el('td')
+   const text=el('div',value||'');text.className='cell';text.title=value.slice(0,1000);cellTd.append(text)
+   if(f>=0){const edit=button('编辑',()=>openEdit(index,f,col.label));edit.className='cell-edit';edit.setAttribute('aria-label','编辑第 '+(index+1)+' 行 '+col.label);cellTd.append(edit)}
+   tr.append(cellTd)
+  }
+  $('tbody').append(tr)
+ }
+ $('empty').hidden=visible.length>0
+ updateButtons();updatePagination()
+}
+let editing=null
+function openEdit(row,field,label){
+ if(state.busy)return
+ editing={row,field};$('editLabel').textContent='第 '+(row+1)+' 行 · '+label
+ $('editValue').value=String(state.result.rows[row][field].value??'')
+ $('editDialog').showModal()
+}
+async function mutate(operation,args){
+ const r=await native({type:'editResult',id:state.result.id,revision:state.revision,operation,...args})
+ const id=state.result.id
+ await load(id);await history();status('已保存修改，当前 '+r.count+' 条数据')
+}
+function download(blob,name){const url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000)}
+function exportRows(){return $('scope').value==='filtered'?filtered().map(x=>x.row):state.result.rows}
+function filename(ext){return 'yunmi-'+state.result.id+'.'+ext}
+$('reload').onclick=()=>action(history)
+$('historyPrev').onclick=()=>action(async()=>{state.historyOffset=Math.max(0,state.historyOffset-historySize);await history()})
+$('historyNext').onclick=()=>action(async()=>{state.historyOffset+=historySize;await history()})
+$('history').onchange=()=>{const id=$('history').value;if(id)action(()=>load(id))}
+$('refresh').onclick=()=>action(()=>load(state.result.id))
+$('search').oninput=$('field').onchange=()=>{state.page=0;state.selected.clear();render()}
+$('prev').onclick=()=>{state.page--;render()}
+$('next').onclick=()=>{state.page++;render()}
+$('selectPage').onclick=()=>{const visible=filtered().slice(state.page*size,(state.page+1)*size);const all=visible.every(x=>state.selected.has(x.index));for(const x of visible)all?state.selected.delete(x.index):state.selected.add(x.index);render()}
+$('delete').onclick=()=>action(async()=>{const indices=[...state.selected];if(indices.length&&confirm('永久删除选中的 '+indices.length+' 条记录？建议先导出备份。媒体文件不会删除。'))await mutate('deleteRows',{indices})})
+$('editCancel').onclick=()=>$('editDialog').close()
+$('editSave').onclick=()=>action(async()=>{if(!editing)return;await mutate('edit',{...editing,value:$('editValue').value});$('editDialog').close();editing=null})
+$('csv').onclick=()=>action(async()=>{download(new Blob([csv(exportRows(),state.cols)],{type:'text/csv;charset=utf-8'}),filename('csv'));status('已生成 CSV 导出文件')})
+$('json').onclick=()=>action(async()=>{const rows=exportRows();download(new Blob([JSON.stringify({...state.result,rows},null,2)],{type:'application/json'}),filename('json'));status('已生成 JSON 导出文件')})
+$('xlsx').onclick=()=>action(async()=>{
+ const workbook=new ExcelJS.Workbook(),sheet=workbook.addWorksheet('采集数据')
+ const data=matrix(exportRows(),state.cols)
+ if(state.cols.length>16384||data.length>1048576||data.some(row=>row.some(v=>v.length>32767)))throw Error('数据超出 Excel 单元格或工作表限制，请导出 JSON/CSV')
+ sheet.addRows(data)
+ if(state.cols.length){sheet.getRow(1).font={bold:true};sheet.views=[{state:'frozen',ySplit:1}];sheet.autoFilter={from:{row:1,column:1},to:{row:1,column:state.cols.length}};sheet.columns.forEach(c=>c.width=26)}
+ const bytes=await workbook.xlsx.writeBuffer()
+ download(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),filename('xlsx'));status('已生成 Excel 导出文件')
+})
+action(async()=>{await history();const id=new URLSearchParams(location.search).get('id')||$('history').options[1]?.value;if(id)await load(id);else status('暂无历史采集结果，请先运行采集任务')})

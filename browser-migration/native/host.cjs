@@ -108,10 +108,55 @@ async function dispatch(m,{signal,onProgress,abort}={}){
                 const assetCount=await storeAssets(rows,saved.id)
                 if(Buffer.byteLength(JSON.stringify(rows))>20*1024*1024)throw new Error('RESULT_TOO_LARGE')
                 const warnings=task.userAgent?['CUSTOM_USER_AGENT_IGNORED']:[]
-                const result={id:randomUUID(),taskId:saved.id,createdAt:new Date().toISOString(),rows,assetCount,downloadDir,warnings}
+                const result={id:randomUUID(),taskId:saved.id,taskName:saved.name,createdAt:new Date().toISOString(),rows,assetCount,downloadDir,warnings}
                 await write(result.id,'-result',result)
                 return {resultId:result.id,assetCount,downloadDir,warnings,...summary(rows)}
             }finally{clearTimeout(timeout);await adapter.close().catch(()=>{})}
+        }
+        case 'listResults':{
+            const entries=(await fs.readdir(root)).filter(f=>f.endsWith('-result.json')&&idOk(f.slice(0,-12)))
+            const ordered=await Promise.all(entries.map(async f=>({id:f.slice(0,-12),mtime:(await fs.stat(path.join(root,f)).catch(()=>({mtimeMs:0}))).mtimeMs})))
+            ordered.sort((a,b)=>b.mtime-a.mtime||a.id.localeCompare(b.id))
+            const offset=Math.max(0,Math.floor(Number(m.offset)||0)),limit=Math.min(50,Math.max(1,Math.floor(Number(m.limit)||30)))
+            const results=[]
+            for(const item of ordered.slice(offset,offset+limit)){
+                try{
+                    const r=await read(item.id,'-result')
+                    if(!Array.isArray(r.rows))throw Error('INVALID_ROWS')
+                    const task=await read(r.taskId,'-task').catch(()=>null)
+                    results.push({id:item.id,taskId:r.taskId,taskName:String(r.taskName||task?.name||'历史任务').slice(0,100),createdAt:r.createdAt,count:r.rows.length})
+                }catch(e){results.push({id:item.id,error:'结果文件无法读取'})}
+            }
+            return {results,total:ordered.length,offset}
+        }
+        case 'editResult':{
+            const target=filename(m.id,'-result')
+            // Exclusive local lock prevents two manager windows from overwriting one another.
+            const lock=target+'.lock'
+            const handle=await fs.open(lock,'wx',0o600).catch(e=>{if(e.code==='EEXIST')throw Error('RESULT_BUSY');throw e})
+            try{
+                const raw=await fs.readFile(target)
+                const revision=crypto.createHash('sha256').update(raw).digest('hex')
+                if(m.revision!==revision)throw Error('RESULT_CHANGED')
+                const result=JSON.parse(raw.toString('utf8'))
+                if(!Array.isArray(result.rows))throw Error('INVALID_ROWS')
+                if(m.operation==='edit'){
+                    if(!Number.isSafeInteger(m.row)||m.row<0||m.row>=result.rows.length||!Number.isSafeInteger(m.field)||m.field<0||m.field>=result.rows[m.row].length||typeof m.value!=='string'||m.value.length>100000)throw Error('INVALID_EDIT')
+                    const field=result.rows[m.row][m.field]
+                    field.value=m.value
+                    delete field.asset;delete field.mediaError;field.status='edited'
+                }else if(m.operation==='deleteRows'){
+                    if(!Array.isArray(m.indices)||!m.indices.length||m.indices.length>10000||m.indices.some(i=>!Number.isSafeInteger(i)||i<0||i>=result.rows.length))throw Error('INVALID_ROWS')
+                    const indices=new Set(m.indices)
+                    result.rows=result.rows.filter((_,i)=>!indices.has(i))
+                }else throw Error('INVALID_OPERATION')
+                result.updatedAt=new Date().toISOString()
+                result.assetCount=result.rows.reduce((n,row)=>n+row.filter(f=>f.asset).length,0)
+                const body=JSON.stringify(result)
+                if(Buffer.byteLength(body)>20*1024*1024)throw Error('RESULT_TOO_LARGE')
+                await write(m.id,'-result',result)
+                return {revision:crypto.createHash('sha256').update(body).digest('hex'),count:result.rows.length,updatedAt:result.updatedAt}
+            }finally{await handle.close();await fs.rm(lock,{force:true})}
         }
         case 'result':{
             const result=await read(m.id,'-result')
