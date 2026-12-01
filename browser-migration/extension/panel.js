@@ -44,7 +44,7 @@ async function command(type) {
         if(type==='YUNMI_START')selecting=true
         if(type==='YUNMI_STOP')selecting=false
         status.textContent=type==='YUNMI_START'?'选择已启用：请移动鼠标到目标网页并点击元素':'操作完成'
-        if(type==='YUNMI_CLEAR'||type==='YUNMI_STOP'){selection=null;savedId=null;output.value=''}
+        if(type==='YUNMI_CLEAR'){selection=null;savedId=null;output.value=''}
     }catch(e){status.textContent='选择操作失败：'+(e.message||String(e));console.error(e)}
 }
 function native(message){
