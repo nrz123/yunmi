@@ -11,7 +11,7 @@ npm run build:editor
 npm test
 ```
 
-Load `browser-migration/extension` as an unpacked extension at `chrome://extensions`. Open a permitted HTTP(S) page, click the Yunmi extension icon, and use the full editor. The editor can be opened as a separate window; the real web page stays in its Chrome tab. The browser extension uses `activeTab`, `scripting`, and explicit cookie access. It does not request blanket host access.
+Load `browser-migration/extension` as an unpacked extension at `chrome://extensions`. Open a permitted HTTP(S) page, click the Yunmi extension icon, and use the full editor. The editor can be opened as a separate window; the real web page stays in its Chrome tab. The browser extension uses `activeTab`, `tabs` (to read the active tab URL/title), `scripting`, and explicit cookie access. The `tabs` permission exposes tab metadata, not page contents; page interaction remains user-initiated and per-site HTTP(S) access is requested when selection starts. It does not request blanket host access.
 
 Register the local runner for the current extension ID:
 

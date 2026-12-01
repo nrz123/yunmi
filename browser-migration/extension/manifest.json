@@ -1,14 +1,15 @@
 {
   "manifest_version": 3,
   "name": "Yunmi Collector (Migration Preview)",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "User-initiated visual element selection on the active authorized page.",
   "permissions": [
     "activeTab",
     "scripting",
     "sidePanel",
     "nativeMessaging",
-    "cookies"
+    "cookies",
+    "tabs"
   ],
   "background": {
     "service_worker": "background.js"
