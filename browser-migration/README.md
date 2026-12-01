@@ -23,7 +23,7 @@ Restart Chrome if it was already open. The native host only accepts the register
 
 ## Migrated browser.js behavior
 
-- Task name, save, task list, load, legacy JSON import/export, and full result export.
+- Task name, save, task list, load, legacy JSON import/export, and full result export streamed in bounded native-message chunks.
 - Original 11 action types and React/Ant Design property editors.
 - Native React flow tree: add/drag, nested groups, select, reorder, delete, and child insertion. GoJS is not used.
 - Real-tab selection: absolute/relative XPath, repeated-element grouping, highlight/clear, text entry, click, repeated click, extraction, and branch creation.
@@ -42,8 +42,8 @@ Restart Chrome if it was already open. The native host only accepts the register
 - The original preload monkey-patched MediaSource and recorded MSE buffers to reconstruct streaming media. That stream interception is intentionally not reproduced. Public direct media URLs and browser-permitted canvas image extraction are supported; DRM/protected/blob streams are not captured.
 - Browser-native dialogs, OS file paths, arbitrary JavaScript injection through EditAction, profile-wide cookie extraction, and Electron DevTools APIs are not copied. Cookie reads are explicit and scoped to the current authorized tab; EditAction blocks event-handler and javascript: attributes.
 - The original runtime's `Slice` property is data-only. Cross-origin iframe selection, browser extensions pages, and restricted schemes remain subject to Chrome's security boundaries.
-- Windows native-host registration and the installed extension workflow need target-machine acceptance testing. Linux CI exercises Chromium, the React editor, task execution, native messaging protocol and local fixture pages. Passing CI does not prove every public website works.
+- Windows native-host registration and the installed extension workflow need target-machine acceptance testing. Linux and Windows CI exercise Chromium, the React editor, task execution, native protocol, and the Windows `.cmd`/registry launcher. The full extension-to-native-host registry test is skipped in headless Linux because that runner does not expose the user-level host registry. Windows CI validates the launcher and registry entry, but the final installed Chrome extension still needs a smoke test on the target Windows machine. Passing CI does not prove every public website works.
 
 ## Tests
 
-`npm test` runs local Chromium fixtures, DOM selection, dynamic content, action execution, cookies, nested loops, recursion, native host persistence, result paging, and extension UI. No external production site is scraped by the test suite.
+`npm test` runs local Chromium fixtures, DOM selection, dynamic content, action execution, cookies, nested loops, recursion, native host persistence, result paging, streamed full-result export, and extension UI. A separate live-acceptance workflow checks public demo sites with static, JavaScript-delayed, and refresh-prone pages; normal `npm test` uses local fixtures.
