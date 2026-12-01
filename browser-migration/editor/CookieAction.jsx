@@ -219,6 +219,7 @@ class CookieAction extends React.Component {
                             }} style={{
                                 width: '100%',
                             }}>添加当前网页会话</Button>
+                            <Button aria-label="添加空会话" disabled={this.props.busy} style={{width:'100%',marginTop:8}} onClick={()=>this.props.emptySession()}>添加空会话（无需 Cookie）</Button>
                             <p style={{fontSize:12,color:'#667085',marginTop:8}}>仅在主动点击后读取当前授权网页的 Cookie。会话可能包含登录凭据，保存或导出的任务请妥善保管，不要分享给他人。</p>
                         </div>
                     </Panel>

@@ -77,3 +77,6 @@ Select an existing Open Page node and click Session List in Auto insert mode: th
 
 ## Current-page session import (0.3.16)
 In the Session List node, click the bottom plus button 添加当前网页会话 to request optional host access for the bound HTTP(S) page and append a separate cookie group from that tab's cookie store, preserving the cookie attributes. No background collection, cross-site enumeration or automatic upload. Empty or denied reads do not append a group. Saved/exported session data can contain credentials and should be kept private. The inner table plus remains the manual single-cookie row action.
+
+## Empty session and diagnostic (0.3.17)
+A zero-cookie query shows the bound page origin and path (not query parameters or cookie values). The explicit 添加空会话（无需 Cookie） button adds an empty group, restoring anonymous workflow execution without broadening the cookie query or accessing other sites. Existing groups are unchanged.

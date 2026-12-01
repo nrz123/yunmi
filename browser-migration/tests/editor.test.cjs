@@ -136,7 +136,12 @@ test('React workflow editor renders all 11 original property panels and supports
   assert.equal(await p.locator('.CookieActionRow').count(),2)
   await ctx.clearCookies()
   await p.getByRole('button',{name:'添加当前网页会话',exact:true}).click()
-  await p.waitForFunction(()=>document.querySelector('[role=status]')?.textContent==='当前网页没有可读取的 Cookie，未添加空会话')
+  await p.waitForFunction(()=>document.querySelector('[role=status]')?.textContent.startsWith('当前网页没有可读取的 Cookie（'))
+  assert.ok((await p.getByRole('status').textContent()).includes(new URL(tab.url()).origin))
+  assert.equal(await p.locator('.CookieActionRow').count(),2)
+  await p.getByRole('button',{name:'添加空会话',exact:true}).click()
+  await p.waitForFunction(()=>document.querySelector('[role=status]')?.textContent==='已添加空会话（第 3 组）')
+  assert.equal(await p.locator('.properties .ant-table-wrapper').count(),3)
   assert.equal(await p.locator('.CookieActionRow').count(),2)
   // Explicit wrap mode is also available for other container nodes.
   const cookieKey=await p.locator('.canvas .step.selected').getAttribute('data-node-key')
