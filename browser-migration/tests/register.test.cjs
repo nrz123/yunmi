@@ -33,7 +33,7 @@ test('Windows native host registration and .cmd launcher round trip',{skip:proce
         assert.match(await fs.readFile(manifest.path,'utf8'),/host\.cjs/)
         const query=execFileSync('reg.exe',['QUERY',registry],{encoding:'utf8'})
         assert.match(query,/REG_SZ/)
-        child=spawn('cmd.exe',['/d','/s','/c','call "'+manifest.path+'" '+origin],{env:{...process.env,YUNMI_NATIVE_DATA:data}})
+        child=spawn('cmd.exe',['/d','/c','call '+manifest.path+' '+origin],{env:{...process.env,YUNMI_NATIVE_DATA:data}})
         let buffer=Buffer.alloc(0),messages=[],stderr=''
         child.stdout.on('data',chunk=>{buffer=Buffer.concat([buffer,chunk]);const parsed=parseFrames(buffer);messages.push(...parsed.messages);buffer=parsed.remaining})
         child.stderr.on('data',chunk=>stderr+=chunk)
