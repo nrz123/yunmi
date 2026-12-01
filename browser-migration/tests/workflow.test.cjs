@@ -7,7 +7,8 @@ const ext=(key,xpath,type='Text',extra={})=>({nodeName:'ExtractDataAction',List:
 test('legacy action coverage, actual Chromium',async()=>{
  const server=http.createServer((req,res)=>{
   res.setHeader('Content-Type','text/html; charset=utf-8')
-  res.end('<title>fixture</title><input id="input"><button id="button" onclick="document.querySelector(\'#status\').textContent=\'clicked\'">click</button><p id="status">initial</p><p id="cookie">'+(req.headers.cookie||'')+'</p><a id="next" href="/second">next</a><article><h2>A</h2></article><article><h2>B</h2></article>')
+  if(req.url==='/popup'){res.end('<h1>popup page</h1>');return}
+  res.end('<title>fixture</title><input id="input"><button id="button" onclick="document.querySelector(\'#status\').textContent=\'clicked\'">click</button><p id="status">initial</p><p id="cookie">'+(req.headers.cookie||'')+'</p><a id="next" href="/second">next</a><a id="popup" target="_blank" href="/popup">popup</a><article><h2>A</h2></article><article><h2>B</h2></article>')
  })
  await new Promise(r=>server.listen(0,'127.0.0.1',r))
  const a=new ChromeAdapter()
@@ -52,6 +53,8 @@ test('legacy action coverage, actual Chromium',async()=>{
   assert.equal(newPageRows.flat().find(f=>f.key==='newPage').value,'A')
   assert.equal(a.page,oldPage)
   assert.equal(a.page.url(),oldUrl)
+  const popupRows=await run([{nodeName:'ClickAction',XPath:'//a[@id="popup"]',WaitSeconds:1},ext('popupTitle','//h1')],a)
+  assert.equal(popupRows.flat().find(f=>f.key==='popupTitle').value,'popup page')
   const recursion=await run([{nodeName:'NavigateAction',key:'nav',MaxRec:1,List:[{value:url}],steps:[{nodeName:'ExtractDataAction',List:[{key:'recursive',type:'URL',out:'nav'}]}]}],a)
   assert.equal(recursion.length,2)
   assert.equal(recursion[0][0].value,recursion[1][0].value)
