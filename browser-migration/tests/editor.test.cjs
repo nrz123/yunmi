@@ -123,8 +123,10 @@ test('React workflow editor renders all 11 original property panels and supports
   assert.equal(await wrappedNav.locator('xpath=following-sibling::div[contains(@class,"nested")]//button').count(),1)
   assert.equal(await p.locator('.canvas .step.selected').innerText(),'会话列表')
   // Explicit wrap mode is also available for other container nodes.
+  const cookieKey=await p.locator('.canvas .step.selected').getAttribute('data-node-key')
   await p.getByLabel('插入位置').selectOption('wrap')
   await p.locator('.palette button').filter({hasText:'延时等待'}).click()
-  assert.equal(await p.locator('.canvas .step[data-node-key="'+navKey+'"]').evaluate(el=>el.closest('.nested')?.previousElementSibling?.textContent?.trim()),'延时等待')
+  assert.equal(await p.locator('.canvas .step[data-node-key="'+cookieKey+'"]').evaluate(el=>el.closest('.nested')?.previousElementSibling?.textContent?.trim()),'延时等待')
+  assert.equal(await p.locator('.canvas .step[data-node-key="'+navKey+'"]').evaluate(el=>el.closest('.nested')?.previousElementSibling?.textContent?.trim()),'会话列表')
  }finally{await ctx?.close();if(server)await new Promise(r=>server.close(r));await fs.rm(root,{recursive:true,force:true})}
 })
