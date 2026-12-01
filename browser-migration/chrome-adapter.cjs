@@ -28,12 +28,15 @@ class ChromeAdapter {
         return this
     }
     async withNewPage(callback){
-        const previous=this.page
+        const previous=this.page,before=new Set(this.context.pages())
         const page=await this.context.newPage()
         page.setDefaultTimeout(15000)
         this.page=page
         try{return await callback()}
-        finally{if(!page.isClosed())await page.close();this.page=previous}
+        finally{
+            for(const created of this.context.pages())if(!before.has(created)&&!created.isClosed())await created.close().catch(()=>{})
+            this.page=previous
+        }
     }
     locator(xpath){if(!xpath)throw new Error('XPATH_REQUIRED');return this.page.locator('xpath='+xpath).first()}
     async waitForElement(xpath,timeout=5000){
