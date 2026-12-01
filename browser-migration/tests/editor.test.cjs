@@ -32,7 +32,7 @@ test('React workflow editor renders all 11 original property panels and supports
     await p.locator('.properties .ant-collapse').waitFor()
   }
   assert.equal(await p.locator('.canvas .step').count(),12)
-  await p.getByRole('button',{name:'删除',exact:true}).click()
+  await p.getByLabel('删除当前节点').click()
   assert.equal(await p.locator('.canvas .step').filter({hasText:'结束流程'}).count(),0)
  }finally{await ctx?.close();if(server)await new Promise(r=>server.close(r));await fs.rm(root,{recursive:true,force:true})}
 })

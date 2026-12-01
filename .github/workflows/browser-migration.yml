@@ -20,7 +20,7 @@ jobs:
       - name: Install Playwright
         run: npm install --no-audit --no-fund
       - name: Install standard Chromium
-        run: npx playwright install --with-deps chromium chrome
+        run: npx playwright install --with-deps chromium
       - name: Verify shared core and run regression
         run: |
           node --check extension/dom-core.js
