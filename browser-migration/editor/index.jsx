@@ -68,7 +68,7 @@ function App(){
  setNotice('独立 Chrome 执行中')
  try{
   const r=await native({type:'run',id:taskId},{signal:controller.signal,onProgress:p=>setNotice('执行中：'+(labels[p.nodeName]||p.nodeName)+'（步骤 '+p.completed+'）')})
-  setResult(r);setNotice('已完成 '+r.count+' 条记录；媒体文件 '+(r.assetCount||0)+' 个'+(r.warnings?.includes('CUSTOM_USER_AGENT_IGNORED')?'；旧任务自定义 User-Agent 未应用':'')
+  setResult(r);setNotice('已完成 '+r.count+' 条记录；媒体文件 '+(r.assetCount||0)+' 个'+(r.warnings?.includes('CUSTOM_USER_AGENT_IGNORED')?'；旧任务自定义 User-Agent 未应用':''))))
  }finally{runController.current=null}
 })
  useEffect(()=>{if(autoPreview&&node)preview()},[id,autoPreview])
