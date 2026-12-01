@@ -19,12 +19,12 @@ function parseFrames(buffer){
 test('Windows native host registration and .cmd launcher round trip',{skip:process.platform!=='win32',timeout:60000},async()=>{
     const home=await fs.mkdtemp(path.join(os.tmpdir(),'yunmi-win-host-'))
     const data=path.join(home,'native-data')
-    const registry='HKCU\\Software\\Chromium\\NativeMessagingHosts\\com.yunmi.collector'
+    const registry='HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.yunmi.collector'
     let child
     try{
         await fs.mkdir(data,{recursive:true})
         await fs.writeFile(path.join(data,'origin.json'),JSON.stringify({origin}))
-        const registration=spawnSync(process.execPath,[path.join(__dirname,'../native/register.cjs'),id,'chromium'],{encoding:'utf8',env:{...process.env,USERPROFILE:home,HOME:home}})
+        const registration=spawnSync(process.execPath,[path.join(__dirname,'../native/register.cjs'),id,'chrome'],{encoding:'utf8',env:{...process.env,USERPROFILE:home,HOME:home}})
         assert.equal(registration.status,0,registration.stderr||registration.stdout)
         const hostRoot=path.join(home,'.yunmi-native')
         const manifest=JSON.parse(await fs.readFile(path.join(hostRoot,'com.yunmi.collector.json'),'utf8'))
