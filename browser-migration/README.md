@@ -74,3 +74,6 @@ To reuse the original createObjectURL → MediaSource.addSourceBuffer → append
 
 ## Wrap existing workflow nodes (0.3.15)
 Select an existing Open Page node and click Session List in Auto insert mode: the editor now wraps the selected node in a new CookieAction, preserving all its existing descendants. The insert-position menu also has 外层包裹（容器） for explicit wrapping with any supported container node. Dragging Session List from the palette onto an Open Page node performs the same wrap. The wrapper is inserted at the original node's position; sibling order is unchanged.
+
+## Current-page session import (0.3.16)
+In the Session List node, click the bottom plus button 添加当前网页会话 to request optional host access for the bound HTTP(S) page and append a separate cookie group from that tab's cookie store, preserving the cookie attributes. No background collection, cross-site enumeration or automatic upload. Empty or denied reads do not append a group. Saved/exported session data can contain credentials and should be kept private. The inner table plus remains the manual single-cookie row action.

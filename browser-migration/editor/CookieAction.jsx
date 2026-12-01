@@ -212,14 +212,14 @@ class CookieAction extends React.Component {
                             </div>)}
                         </div>
                         <div style={{}}>
-                            <Button icon={<PlusOutlined style={{
+                            <Button aria-label="添加当前网页会话" loading={this.props.busy} disabled={this.props.busy} icon={<PlusOutlined style={{
                                 fontSize: '24px',
-                            }} />} onClick={() => {
-                                this.props.cookie()
-                                this.setState({})
+                            }} />} onClick={async () => {
+                                await this.props.cookie()
                             }} style={{
                                 width: '100%',
-                            }}></Button>
+                            }}>添加当前网页会话</Button>
+                            <p style={{fontSize:12,color:'#667085',marginTop:8}}>仅在主动点击后读取当前授权网页的 Cookie。会话可能包含登录凭据，保存或导出的任务请妥善保管，不要分享给他人。</p>
                         </div>
                     </Panel>
                 </Collapse>

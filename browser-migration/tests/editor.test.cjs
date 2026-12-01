@@ -122,6 +122,22 @@ test('React workflow editor renders all 11 original property panels and supports
   assert.equal(wrapperName,'会话列表')
   assert.equal(await wrappedNav.locator('xpath=following-sibling::div[contains(@class,"nested")]//button').count(),1)
   assert.equal(await p.locator('.canvas .step.selected').innerText(),'会话列表')
+  // Real cookie store in the fixture Chromium profile; no external credentials.
+  await ctx.addCookies([{name:'yunmi_fixture_session',value:'fixture-only',url:tab.url(),httpOnly:true}])
+  await p.getByRole('button',{name:'添加当前网页会话',exact:true}).click()
+  await p.waitForFunction(()=>document.querySelector('[role=status]')?.textContent==='已添加当前网页会话：1 个 Cookie（第 1 组）')
+  const cookieInputs=p.locator('.CookieActionRow input')
+  const values=await cookieInputs.evaluateAll(nodes=>nodes.map(n=>n.value))
+  assert.ok(values.includes('yunmi_fixture_session'))
+  assert.ok(values.includes('fixture-only'))
+  // A second explicit click creates another session group, not a blank row.
+  await p.getByRole('button',{name:'添加当前网页会话',exact:true}).click()
+  await p.waitForFunction(()=>document.querySelector('[role=status]')?.textContent==='已添加当前网页会话：1 个 Cookie（第 2 组）')
+  assert.equal(await p.locator('.CookieActionRow').count(),2)
+  await ctx.clearCookies()
+  await p.getByRole('button',{name:'添加当前网页会话',exact:true}).click()
+  await p.waitForFunction(()=>document.querySelector('[role=status]')?.textContent==='当前网页没有可读取的 Cookie，未添加空会话')
+  assert.equal(await p.locator('.CookieActionRow').count(),2)
   // Explicit wrap mode is also available for other container nodes.
   const cookieKey=await p.locator('.canvas .step.selected').getAttribute('data-node-key')
   await p.getByLabel('插入位置').selectOption('wrap')
