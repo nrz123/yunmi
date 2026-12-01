@@ -18,7 +18,7 @@ test('installed Chromium extension native messaging round trip',{skip:process.pl
         const data=path.join(root,'data')
         await fs.mkdir(data,{recursive:true})
         const launch=()=>chromium.launchPersistentContext(path.join(root,'profile'),{
-            channel:'chromium',headless:true,
+            channel:'chrome',headless:true,
             args:['--disable-extensions-except='+extension,'--load-extension='+extension],
             env:{...process.env,HOME:root,XDG_CONFIG_HOME:config,CHROME_CONFIG_HOME:config,YUNMI_NATIVE_DATA:data,YUNMI_NATIVE_CHANNEL:'',PLAYWRIGHT_BROWSERS_PATH:process.env.PLAYWRIGHT_BROWSERS_PATH||path.join(os.homedir(),'.cache','ms-playwright')}
         })

@@ -10,14 +10,23 @@ const origin='chrome-extension://'+'a'.repeat(32)+'/'
 function send(root,msg,caller=origin){
     return new Promise((resolve,reject)=>{
         const p=spawn(process.execPath,[path.join(__dirname,'../native/host.cjs'),caller],{env:{...process.env,YUNMI_NATIVE_DATA:root,YUNMI_NATIVE_CHANNEL:''}})
-        let out=[],err=''
+        let buffer=Buffer.alloc(0),messages=[],err=''
         const timer=setTimeout(()=>{p.kill();reject(new Error('native test timeout'))},45000)
-        p.stdout.on('data',d=>out.push(d));p.stderr.on('data',d=>err+=d)
+        p.stdout.on('data',chunk=>{
+            buffer=Buffer.concat([buffer,chunk])
+            while(buffer.length>=4){
+                const n=buffer.readUInt32LE(0)
+                if(buffer.length<n+4)break
+                messages.push(JSON.parse(buffer.subarray(4,n+4).toString('utf8')))
+                buffer=buffer.subarray(n+4)
+            }
+        });p.stderr.on('data',d=>err+=d)
         p.on('error',e=>{clearTimeout(timer);reject(e)})
         p.on('close',code=>{clearTimeout(timer);try{
-            assert.equal(code,0,err);const b=Buffer.concat(out)
-            assert.equal(b.readUInt32LE(0),b.length-4)
-            resolve(JSON.parse(b.subarray(4)))
+            assert.equal(code,0,err)
+            const result=messages.filter(m=>m.type!=='progress').at(-1)
+            assert.ok(result,err||'native host returned no final message')
+            resolve(result)
         }catch(e){reject(e)}})
         const body=Buffer.from(JSON.stringify(msg)),len=Buffer.alloc(4);len.writeUInt32LE(body.length)
         p.stdin.write(len.subarray(0,2));p.stdin.write(len.subarray(2));p.stdin.write(body)

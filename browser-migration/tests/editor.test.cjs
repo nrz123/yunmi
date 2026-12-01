@@ -23,7 +23,7 @@ test('React workflow editor renders all 11 original property panels and supports
   await tab.locator('h1').click()
   await p.getByRole('button',{name:'采集数据',exact:true}).click()
   await p.locator('.canvas .step').filter({hasText:'提取数据'}).waitFor()
-  await p.locator('.canvas button').filter({hasText:'删除'}).first().click()
+  await p.getByLabel('删除当前节点').click()
   await p.locator('.palette button').first().waitFor()
   assert.equal(await p.locator('.palette button').count(),11)
   for(const label of ['打开网页','会话列表','输入文本','点击元素','提取数据','元素列表','条件判断','延时等待','编辑元素','操作页面','结束流程']){

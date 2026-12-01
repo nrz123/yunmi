@@ -134,7 +134,7 @@ class Workflow {
             case 'ExtractDataAction':{
                 const records=await a.extract(step.List||[],state.scope)
                 for(const field of records){
-                    if(field.type==='VIDEO'&&/^https?:\\/\\//i.test(String(field.value||''))&&a.downloadMedia){try{field.value=await a.downloadMedia(field.value);field.asset=true}catch(error){field.mediaError=String(error.message||error)}}
+                    if(field.type==='VIDEO'&&(String(field.value||'').startsWith('http://')||String(field.value||'').startsWith('https://'))&&a.downloadMedia){try{field.value=await a.downloadMedia(field.value);field.asset=true}catch(error){field.mediaError=String(error.message||error)}}
                     let value=String(field.value??'')
                     for(const reg of field.regs||[]){try{value=value.replace(new RegExp(reg.source||'','img'),reg.target||'')}catch{}}
                     field.value=value

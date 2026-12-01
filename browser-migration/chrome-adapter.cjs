@@ -136,7 +136,7 @@ class ChromeAdapter {
         if(body.length>100*1024*1024)throw new Error('MEDIA_TOO_LARGE')
         const crypto=require('node:crypto'),fs=require('node:fs/promises')
         await fs.mkdir(this.assetDir,{recursive:true,mode:0o700})
-        const ext=({ 'video/mp4':'mp4','video/webm':'webm','video/ogg':'ogv','audio/mpeg':'mp3','audio/mp4':'m4a','audio/ogg':'ogg','audio/wav':'wav' })[type]||url.pathname.split('.').pop().slice(0,8)||'bin'
+        const ext=({ 'video/mp4':'mp4','video/webm':'webm','video/ogg':'ogv','audio/mpeg':'mp3','audio/mp4':'m4a','audio/ogg':'ogg','audio/wav':'wav' })[type]||(path.extname(url.pathname).slice(1).match(/^[a-z0-9]{1,8}$/i)?.[0])||'bin'
         const hash=crypto.createHash('sha256').update(body).digest('hex')
         const name=hash+'.'+ext
         await fs.writeFile(path.join(this.assetDir,name),body,{flag:'wx'}).catch(e=>{if(e.code!=='EEXIST')throw e})
