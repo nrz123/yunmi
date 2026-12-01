@@ -64,7 +64,6 @@ async function dispatch(m,{signal,onProgress,abort}={}){
             }
             validate(task?.steps)
             if(task?.proxy){const proxy=new URL(task.proxy);if(!['http:','https:','socks5:'].includes(proxy.protocol))throw Error('UNSUPPORTED_PROXY_PROTOCOL')}
-            if(task?.userAgent)throw Error('CUSTOM_USER_AGENT_NOT_SUPPORTED')
             const id=m.id||randomUUID()
             if(m.id)await read(id,'-task')
             const item={id,name:String(m.name||'新建任务').slice(0,100),step:task,createdAt:new Date().toISOString()}
@@ -85,7 +84,6 @@ async function dispatch(m,{signal,onProgress,abort}={}){
             const saved=await read(m.id,'-task')
             const task=parseTask(saved.step)
             if(!task||!Array.isArray(task.steps))throw new Error('INVALID_WORKFLOW')
-            if(task.userAgent)throw new Error('CUSTOM_USER_AGENT_NOT_SUPPORTED')
             const adapter=new ChromeAdapter()
             const controller=signal?null:new AbortController()
             const runSignal=signal||controller.signal
@@ -100,14 +98,15 @@ async function dispatch(m,{signal,onProgress,abort}={}){
                 if(runSignal.aborted)throw new Error('TASK_CANCELLED')
                 const assetCount=await storeAssets(rows,saved.id)
                 if(Buffer.byteLength(JSON.stringify(rows))>20*1024*1024)throw new Error('RESULT_TOO_LARGE')
-                const result={id:randomUUID(),taskId:saved.id,createdAt:new Date().toISOString(),rows,assetCount,downloadDir}
+                const warnings=task.userAgent?['CUSTOM_USER_AGENT_IGNORED']:[]
+                const result={id:randomUUID(),taskId:saved.id,createdAt:new Date().toISOString(),rows,assetCount,downloadDir,warnings}
                 await write(result.id,'-result',result)
-                return {resultId:result.id,assetCount,downloadDir,...summary(rows)}
+                return {resultId:result.id,assetCount,downloadDir,warnings,...summary(rows)}
             }finally{clearTimeout(timeout);await adapter.close().catch(()=>{})}
         }
         case 'result':{
             const result=await read(m.id,'-result')
-            return {resultId:result.id,assetCount:result.assetCount||0,downloadDir:result.downloadDir||'',...summary(result.rows)}
+            return {resultId:result.id,assetCount:result.assetCount||0,downloadDir:result.downloadDir||'',warnings:result.warnings||[],...summary(result.rows)}
         }
         case 'resultPage':{
             const result=await read(m.id,'-result')

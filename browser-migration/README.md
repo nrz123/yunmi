@@ -38,7 +38,7 @@ Restart Chrome if it was already open. The native host only accepts the register
 - Existing JSON task structures are retained. The native runner validates imported workflows and refuses unknown node types instead of silently skipping them.
 - The original `CheckData` callback in `src/main.js` always returned `false`; this migration preserves that behavior. It is not a real duplicate-detection service.
 - The old `Slice` checkbox is retained in task JSON, but the original `src/run.js` did not implement parallel execution for it either.
-- Custom User-Agent spoofing is not applied. The extension uses standard Chrome identity and does not copy Electron fingerprint overrides.
+- Legacy custom User-Agent values are retained in task JSON but intentionally not applied; a warning is returned. The extension uses standard Chrome identity and does not copy Electron fingerprint overrides.
 - The original preload monkey-patched MediaSource and recorded MSE buffers to reconstruct streaming media. That stream interception is intentionally not reproduced. Public direct media URLs and browser-permitted canvas image extraction are supported; DRM/protected/blob streams are not captured.
 - Browser-native dialogs, OS file paths, arbitrary JavaScript injection through EditAction, profile-wide cookie extraction, and Electron DevTools APIs are not copied. Cookie reads are explicit and scoped to the current authorized tab; EditAction blocks event-handler and javascript: attributes.
 - The original runtime's `Slice` property is data-only. Cross-origin iframe selection, browser extensions pages, and restricted schemes remain subject to Chrome's security boundaries.
