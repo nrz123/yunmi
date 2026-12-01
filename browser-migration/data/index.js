@@ -13,14 +13,14 @@ function filtered(){return filterRows(state.result?.rows||[],state.cols,$('searc
 function updateButtons(){
  const has=!!state.result
  for(const input of document.querySelectorAll('#tbody input,#tbody button,#editSave'))input.disabled=state.busy
- for(const id of ['refresh','csv','xlsx','json','delete','prev','next','selectPage','search','field','scope'])$(id).disabled=state.busy||!has
+ for(const id of ['refresh','csv','xlsx','json','delete','deleteResult','prev','next','selectPage','search','field','scope'])$(id).disabled=state.busy||!has
  $('delete').disabled=state.busy||!state.selected.size
  $('historyPrev').disabled=state.busy||state.historyOffset===0
  $('historyNext').disabled=state.busy||state.historyOffset+historySize>=state.historyTotal
  $('reload').disabled=state.busy
  $('history').disabled=state.busy
 }
-async function action(fn){if(state.busy)return;state.busy=true;updateButtons();try{await fn()}catch(e){status(e.message==='RESULT_CHANGED'?'数据已被其他窗口修改，请刷新后重试':e.message==='RESULT_BUSY'?'数据文件正在编辑，请稍后刷新重试':e.message||String(e),true)}finally{state.busy=false;updateButtons();updatePagination()}}
+async function action(fn){if(state.busy)return;state.busy=true;updateButtons();try{await fn()}catch(e){status(e.message==='RESULT_CHANGED'?'数据已被其他窗口修改，请刷新后重试':e.message==='RESULT_BUSY'?'数据文件正在编辑，请稍后刷新重试':e.message==='RESULT_NOT_FOUND'?'此采集结果已不存在，请刷新历史记录':e.message||String(e),true)}finally{state.busy=false;updateButtons();updatePagination()}}
 async function history(){
  const r=await native({type:'listResults',offset:state.historyOffset,limit:historySize,...(taskId?{taskId}:{})})
  state.historyTotal=r.total
@@ -31,6 +31,12 @@ async function history(){
  }
  if(state.result&&Array.from(select.options).some(o=>o.value===state.result.id))select.value=state.result.id
  $('historyCount').textContent='历史结果 '+r.total+' 次'
+}
+function clearResult(){
+ state.result=null;state.revision=null;state.cols=[];state.selected.clear();state.page=0;editing=null
+ $('search').value='';$('field').replaceChildren(new Option('所有字段',''));$('history').value=''
+ $('resultInfo').textContent='尚未选择结果';$('media').textContent=''
+ render()
 }
 async function load(id){
  status('正在读取完整采集结果…')
@@ -109,6 +115,20 @@ $('search').oninput=$('field').onchange=()=>{state.page=0;state.selected.clear()
 $('prev').onclick=()=>{state.page--;render()}
 $('next').onclick=()=>{state.page++;render()}
 $('selectPage').onclick=()=>{const visible=filtered().slice(state.page*size,(state.page+1)*size);const all=visible.every(x=>state.selected.has(x.index));for(const x of visible)all?state.selected.delete(x.index):state.selected.add(x.index);render()}
+$('deleteResult').onclick=()=>action(async()=>{
+ if(!state.result)return
+ const {id,rows,taskName,createdAt}=state.result
+ const label=taskName||'采集结果'
+ if(!confirm('永久删除「'+label+'」本次采集的全部 '+rows.length+' 条数据（'+new Date(createdAt).toLocaleString()+'）？此操作不受搜索筛选影响，且无法撤销。采集任务、其他批次及图片视频文件将保留。建议先导出备份。'))return
+ const r=await native({type:'deleteResult',id,revision:state.revision})
+ if(r.deleted!==true||r.resultId!==id)throw Error('本地服务未确认删除')
+ clearResult()
+ const url=new URL(location.href)
+ if(url.searchParams.get('id')===id){url.searchParams.delete('id');window.history.replaceState(null,'',url.href)}
+ state.historyOffset=0
+ await history()
+ status('已删除整次采集结果'+(state.historyTotal?'，请选择其他历史结果':'，暂无历史采集结果'))
+})
 $('delete').onclick=()=>action(async()=>{const indices=[...state.selected];if(indices.length&&confirm('永久删除选中的 '+indices.length+' 条记录？建议先导出备份。媒体文件不会删除。'))await mutate('deleteRows',{indices})})
 $('editCancel').onclick=()=>$('editDialog').close()
 $('editSave').onclick=()=>action(async()=>{if(!editing)return;await mutate('edit',{...editing,value:$('editValue').value});$('editDialog').close();editing=null})

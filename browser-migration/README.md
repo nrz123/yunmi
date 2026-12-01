@@ -62,3 +62,6 @@ The editor and legacy panel own a long-lived top-frame Chrome Port while element
 
 ## Navigation during editing (0.3.11)
 The full editor remembers editing intent across navigation within the same authorized origin and reconnects when the tab finishes loading. SPA URL changes also reset selection and reconnect. Cross-origin navigation or selecting another tab stops editing until the user explicitly enables it again. Element selection events in the full editor use the current document's owning port, not a global URL comparison. Closing the editor still stops the port and clears highlights.
+
+## Delete complete collection results (0.3.12)
+In the data manager, choose a historical result and click 删除整次采集结果. After confirmation, the complete result JSON is permanently deleted, independently of filters or selected rows. The original task, other runs and shared media files are retained. The deletion uses the same revision check and lock as row edits. Export a backup first if needed.

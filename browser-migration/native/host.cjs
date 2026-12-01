@@ -177,6 +177,19 @@ async function dispatch(m,{signal,onProgress,abort}={}){
             }
             return {results,total:ordered.length,offset}
         }
+        case 'deleteResult':{
+            const target=filename(m.id,'-result'),lock=target+'.lock'
+            // Share the mutation lock with row editing, and reject stale views.
+            const handle=await fs.open(lock,'wx',0o600).catch(e=>{if(e.code==='EEXIST')throw Error('RESULT_BUSY');throw e})
+            try{
+                const raw=await fs.readFile(target).catch(e=>{if(e.code==='ENOENT')throw Error('RESULT_NOT_FOUND');throw e})
+                const revision=crypto.createHash('sha256').update(raw).digest('hex')
+                if(m.revision!==revision)throw Error('RESULT_CHANGED')
+                // Never delete the task or the shared per-task media directory.
+                await fs.unlink(target)
+                return {resultId:m.id,deleted:true}
+            }finally{await handle.close();await fs.rm(lock,{force:true})}
+        }
         case 'editResult':{
             const target=filename(m.id,'-result')
             // Exclusive local lock prevents two manager windows from overwriting one another.

@@ -89,5 +89,38 @@ test('real browser data manager reads historical result, filters, edits, deletes
   await page.waitForFunction(()=>document.querySelector('#status').textContent==='已保存修改，当前 26 条数据')
   stored=JSON.parse(await fs.readFile(file,'utf8'));assert.equal(stored.rows.length,26);assert.equal(stored.rows[1][0].value,'Item 3')
   assert.equal((await send(root,{type:'editResult',id,revision:rev,operation:'deleteRows',indices:[0]})).error,'RESULT_CHANGED')
+  // Whole-result deletion is distinct from deleting selected rows.
+  const otherId=randomUUID(),otherFile=path.join(root,otherId+'-result.json')
+  await fs.writeFile(otherFile,JSON.stringify({...result,id:otherId,rows:[]}))
+  assert.equal((await send(root,{type:'deleteResult',id,revision:rev})).error,'RESULT_CHANGED')
+  assert.equal((await send(root,{type:'deleteResult',id:'../bad',revision:rev})).error,'INVALID_ID')
+  const lock=file+'.lock';await fs.writeFile(lock,'')
+  try{assert.equal((await send(root,{type:'deleteResult',id,revision:rev})).error,'RESULT_BUSY')}
+  finally{await fs.unlink(lock)}
+  // Cancel does not modify the result. Confirm deletes the entire batch even
+  // with a filter active and leaves the other batch and task untouched.
+  page.removeAllListeners('dialog')
+  page.once('dialog',d=>d.dismiss())
+  await page.locator('#deleteResult').click()
+  await page.waitForFunction(()=>!document.querySelector('#deleteResult').disabled)
+  assert.equal(JSON.parse(await fs.readFile(file,'utf8')).rows.length,26)
+  await page.locator('#search').fill('Alpha')
+  page.once('dialog',d=>{assert.ok(d.message().includes('26'));return d.accept()})
+  await page.locator('#deleteResult').click()
+  await page.waitForFunction(()=>document.querySelector('#status').textContent.startsWith('已删除整次采集结果'))
+  await assert.rejects(fs.access(file),{code:'ENOENT'})
+  assert.equal(await page.locator('#tbody tr').count(),0)
+  assert.equal(await page.locator('#deleteResult').isDisabled(),true)
+  assert.ok(!new URL(page.url()).searchParams.has('id'))
+  assert.equal((await send(root,{type:'listResults',taskId})).total,1)
+  assert.equal((await send(root,{type:'deleteResult',id,revision:rev})).error,'RESULT_NOT_FOUND')
+  assert.ok((await send(root,{type:'load',id:taskId})).ok)
+  await page.locator('#history').selectOption(otherId)
+  await page.waitForFunction(()=>document.querySelector('#status').textContent==='已读取 0 条完整数据')
+  page.once('dialog',d=>d.accept())
+  await page.locator('#deleteResult').click()
+  await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('暂无历史采集结果'))
+  await assert.rejects(fs.access(otherFile),{code:'ENOENT'})
+  assert.equal((await send(root,{type:'listResults'})).total,0)
  }finally{await browser?.close();if(server)await new Promise(r=>server.close(r));await fs.rm(root,{recursive:true,force:true})}
 })
