@@ -2,10 +2,10 @@ import nativeClient from '../extension/native-client.js'
 export const native=(message,options)=>nativeClient.request(message,options)
 export async function pageCommand(tabId,type,args={}){
  if(!Number.isInteger(tabId))throw Error('未绑定目标网页')
- const send=()=>chrome.tabs.sendMessage(tabId,{type,...args})
+ const send=()=>chrome.tabs.sendMessage(tabId,{type,...args},{frameId:0})
  try{return unwrap(await send())}
  catch(error){
-  if(!/Receiving end does not exist|Could not establish connection|message port closed/i.test(error.message))throw error
+  if(!/Receiving end does not exist|Could not establish connection/i.test(error.message))throw error
   await chrome.scripting.executeScript({target:{tabId},files:['dom-core.js','content.js']})
   return unwrap(await send())
  }

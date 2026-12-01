@@ -2,3 +2,5 @@
 .delete-node{border:1px solid #dc6b6b;border-radius:4px;background:#fff5f5;color:#b42318;padding:4px 12px;cursor:pointer}.delete-node:disabled{opacity:.45;cursor:not-allowed}
 
 .navigation select[aria-label="目标网页"]{max-width:100%;min-width:120px;flex:0 1 220px}
+
+.preview-mode{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:4px 10px}.preview-mode small{color:#667085}

@@ -90,6 +90,7 @@ test('React workflow editor renders all 11 original property panels and supports
   const loop=p.locator('.canvas .step').filter({hasText:'元素列表'})
   await loop.waitFor()
   await loop.click()
+  await p.waitForFunction(()=>document.querySelector('[role=status]')?.textContent==='已执行 元素列表')
   await p.getByLabel('删除当前节点').click()
   await loop.waitFor({state:'detached'})
   await p.locator('.palette button').first().waitFor()

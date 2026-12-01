@@ -1,0 +1,59 @@
+const test=require('node:test'),assert=require('node:assert/strict')
+const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),http=require('node:http')
+const {chromium}=require('playwright')
+test('canvas clicks execute selected node immediately, repeated clicks, nested scope and manual mode',{timeout:90000},async()=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'yunmi-preview-'))
+ let ctx,server
+ try{
+  server=http.createServer((q,r)=>{r.setHeader('content-type','text/html');r.end('<h1 id="title">Original</h1><input id="input"><button id="hit" onclick="this.textContent=String(Number(this.textContent)+1)">0</button><main><article><button onclick="this.textContent=String(Number(this.textContent)+1)">0</button><h2>Alpha</h2></article><article><button onclick="this.textContent=String(Number(this.textContent)+1)">0</button><h2>Beta</h2></article></main><div style="height:3000px"></div>')})
+  await new Promise(r=>server.listen(0,'127.0.0.1',r))
+  const url='http://127.0.0.1:'+server.address().port
+  const extension=path.join(root,'extension')
+  await fs.cp(path.resolve(__dirname,'../extension'),extension,{recursive:true})
+  const mp=path.join(extension,'manifest.json'),manifest=JSON.parse(await fs.readFile(mp,'utf8'))
+  manifest.host_permissions=['http://127.0.0.1/*']
+  await fs.writeFile(mp,JSON.stringify(manifest))
+  ctx=await chromium.launchPersistentContext(path.join(root,'profile'),{channel:'chromium',headless:true,args:['--disable-extensions-except='+extension,'--load-extension='+extension]})
+  const worker=ctx.serviceWorkers()[0]||await ctx.waitForEvent('serviceworker',{timeout:15000})
+  const tab=await ctx.newPage();await tab.goto(url)
+  const tabId=await worker.evaluate(async url=>(await chrome.tabs.query({})).find(t=>t.url===url)?.id,tab.url())
+  const p=await ctx.newPage();await p.goto('chrome-extension://'+new URL(worker.url()).hostname+'/editor.html?tab='+tabId)
+  await p.waitForFunction(()=>document.querySelector('[role=status]')?.textContent==='已绑定目标网页')
+  const steps=[
+   {key:'nav',nodeName:'NavigateAction',List:[{value:url+'/next'}],steps:[]},
+   {key:'click',nodeName:'ClickAction',XPath:'//button[@id="hit"]'},
+   {key:'input',nodeName:'EnterTextAction',XPath:'//input[@id="input"]',List:[{value:'Hello Yunmi'}],steps:[]},
+   {key:'edit',nodeName:'EditAction',XPath:'//h1[@id="title"]',List:[{name:'textContent',value:'Edited'}]},
+   {key:'loop',nodeName:'LoopAction',List:[{value:'//article'}],steps:[
+    {key:'nested',nodeName:'ClickAction',XPath:'/button'},
+    {key:'extract',nodeName:'ExtractDataAction',List:[{key:'name',name:'名称',type:'Text',XPath:'/h2'}]}
+   ]},
+   {key:'branch',nodeName:'BranchAction',XPath:'//h1',steps:[]},
+   {key:'scroll',nodeName:'PageAction',Type:'Scroll'},
+   {key:'wait',nodeName:'WaitAction',LoopTime:5,WaitSeconds:0,steps:[{key:'notrun',nodeName:'ClickAction',XPath:'//button[@id="hit"]'}]},
+   {key:'missing',nodeName:'LoopAction',List:[{value:'//section[@id="absent"]'}],steps:[{key:'badchild',nodeName:'ClickAction',XPath:'//button[@id="hit"]'}]}
+  ]
+  const [chooser]=await Promise.all([p.waitForEvent('filechooser'),p.getByRole('button',{name:'导入',exact:true}).click()])
+  await chooser.setFiles({name:'fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({name:'预览测试',step:{steps}}))})
+  const select=key=>p.locator('[data-node-key="'+key+'"]').click()
+  const status=text=>p.waitForFunction(text=>document.querySelector('[role=status]')?.textContent.includes(text),text)
+  assert.equal(await p.getByLabel('点击流程节点时执行网页操作',{exact:true}).first().isChecked(),true)
+  await select('click');await status('已执行 点击元素');assert.equal(await tab.locator('#hit').textContent(),'1')
+  await select('click');await status('已执行 点击元素');await tab.waitForFunction(()=>document.querySelector('#hit').textContent==='2')
+  await select('input');await status('已执行 输入文本');assert.equal(await tab.locator('#input').inputValue(),'Hello Yunmi')
+  await select('edit');await status('已执行 编辑元素');assert.equal(await tab.locator('#title').textContent(),'Edited')
+  await select('nested');await status('已执行 点击元素');assert.deepEqual(await tab.locator('article button').allTextContents(),['1','0'])
+  await select('extract');await status('已执行 提取数据')
+  await select('loop');await status('已执行 元素列表')
+  await select('branch');await status('true（元素存在）')
+  await select('scroll');await status('已执行 操作页面');assert.ok(await tab.evaluate(()=>scrollY>0))
+  await select('wait');await status('控制节点仅在完整任务中执行');assert.equal(await tab.locator('#hit').textContent(),'2')
+  await select('badchild');await status('上级元素列表未匹配');assert.equal(await tab.locator('#hit').textContent(),'2')
+  await p.getByLabel('点击流程节点时执行网页操作',{exact:true}).first().uncheck()
+  await select('click');assert.equal(await tab.locator('#hit').textContent(),'2')
+  await p.getByRole('button',{name:'预览 / 执行当前节点',exact:true}).click()
+  await status('已执行 点击元素');assert.equal(await tab.locator('#hit').textContent(),'3')
+  await p.getByLabel('点击流程节点时执行网页操作',{exact:true}).first().check()
+  await select('nav');await tab.waitForURL(url+'/next')
+ }finally{await ctx?.close();if(server)await new Promise(r=>server.close(r));await fs.rm(root,{recursive:true,force:true})}
+})
