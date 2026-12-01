@@ -20,7 +20,7 @@ function send(root,msg,caller=origin){
             resolve(JSON.parse(b.subarray(4)))
         }catch(e){reject(e)}})
         const body=Buffer.from(JSON.stringify(msg)),len=Buffer.alloc(4);len.writeUInt32LE(body.length)
-        p.stdin.write(len.subarray(0,2));p.stdin.write(len.subarray(2));p.stdin.end(body)
+        p.stdin.write(len.subarray(0,2));p.stdin.write(len.subarray(2));p.stdin.write(body)
     })
 }
 test('selection generates legacy task without dropping mixed or ambiguous fields',()=>{
@@ -52,6 +52,9 @@ test('native protocol: authorize, save, list, load, run actual browser, persist 
         assert.equal(run.ok,true,JSON.stringify(run));assert.equal(run.count,2)
         assert.deepEqual(run.preview.map(row=>row[0].value),['Alpha','Beta'])
         assert.equal((await send(root,{type:'result',id:run.resultId})).count,2)
+        const page=await send(root,{type:'resultPage',id:run.resultId,offset:1,limit:1})
+        assert.equal(page.rows.length,1)
+        assert.equal(page.rows[0][0].value,'Beta')
         const persisted=JSON.parse(await fs.readFile(path.join(root,run.resultId+'-result.json'),'utf8'))
         assert.equal(persisted.rows.length,2)
     }finally{await new Promise(r=>server.close(r));await fs.rm(root,{recursive:true,force:true})}
