@@ -1,6 +1,8 @@
 let tabId, pageUrl, documentId, selection, savedId, latestResultId, busy=false, selecting=false
 const boundTab=Number(new URLSearchParams(location.search).get('tab'))||null
 let targetTab
+const picker=YunmiPickerSession.createSession({onLost:()=>{selecting=false;status.textContent='网页选择连接已结束，请重新点击开始选择';updateSimilar()}})
+window.addEventListener('pagehide',()=>picker.stop())
 const output=document.querySelector('#output')
 const status=document.querySelector('#status')
 const tasks=document.querySelector('#tasks')
@@ -19,7 +21,7 @@ chrome.windows.onFocusChanged.addListener(()=>{if(!boundTab)refreshTarget()})
 chrome.tabs.onUpdated.addListener((id,change)=>{
     if(id===targetTab?.id)refreshTarget()
     if(id===tabId&&(change.status==='loading'||change.url)){
-        selecting=false;selection=null;documentId=null;output.value=''
+        picker.stop();selecting=false;selection=null;documentId=null;output.value=''
         status.textContent='网页已变化，请重新点击开始选择';updateSimilar()
     }
 })
@@ -37,14 +39,17 @@ async function command(type) {
             if(!granted)throw new Error('未授权当前网站，无法选择元素')
             const current=await chrome.tabs.get(tab.id)
             if(!current.url||new URL(current.url).origin!==url.origin)throw new Error('网页已切换，请重新开始选择')
-            if(selecting&&tabId!==tab.id)await chrome.tabs.sendMessage(tabId,{type:'YUNMI_STOP'},{frameId:0}).catch(()=>{})
+            picker.stop()
             tabId=tab.id;pageUrl=current.url;selection=null;savedId=null;output.value='';selecting=false
-            const injected=await chrome.scripting.executeScript({target:{tabId,frameIds:[0]},files:['dom-core.js','content.js']})
-            documentId=injected[0]?.documentId
+            await picker.start(tabId)
+            documentId=null
         }
         if(tabId==null)throw new Error('请先开始选择')
-        const response=await chrome.tabs.sendMessage(tabId,{type},{frameId:0})
-        if(!response?.ok)throw new Error(response?.error||'页面选择器未就绪')
+        if(type==='YUNMI_STOP')picker.stop()
+        else if(type!=='YUNMI_START'){
+            const response=await chrome.tabs.sendMessage(tabId,{type},{frameId:0})
+            if(!response?.ok)throw new Error(response?.error||'页面选择器未就绪')
+        }
         if(type==='YUNMI_START')selecting=true
         if(type==='YUNMI_STOP')selecting=false
         status.textContent=type==='YUNMI_START'?'选择已启用：请移动鼠标到目标网页并点击元素':'操作完成'

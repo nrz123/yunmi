@@ -56,3 +56,6 @@ After building the editor, click 采集数据管理 in either interface or 查�
 
 ## Default editor entry (0.3.6)
 Clicking the extension toolbar icon opens the full workflow editor directly in the Chrome side panel. It initially binds the active HTTP(S) tab; if no valid tab is active, choose a target from the webpage selector or enter a URL to create a tab. Changing the target preserves the workflow. The editor provides native-service connection, task list, data manager and an optional independent editor window. The simple `panel.html` is retained only for legacy access and regression coverage, not the default entry.
+
+## Picker lifecycle (0.3.9)
+The editor and legacy panel own a long-lived top-frame Chrome Port while element selection is enabled. Closing the UI or disconnecting the port stops the picker and restores styles; switching targets, navigating, or explicitly returning to browsing mode also releases the selection connection. A second owner replaces the first. Refresh a target page once after upgrading if an old content script is still active.

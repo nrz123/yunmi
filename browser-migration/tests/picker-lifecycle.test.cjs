@@ -1,0 +1,43 @@
+const test=require('node:test'),assert=require('node:assert/strict')
+const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),http=require('node:http')
+const {chromium}=require('playwright')
+test('closing picker UI releases mouse interception and restores selection styles',{timeout:90000},async()=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'yunmi-picker-close-'))
+ let ctx,server
+ try{
+  server=http.createServer((q,r)=>{r.setHeader('content-type','text/html');r.end('<main><button id="a" onclick="this.textContent=String(Number(this.textContent)+1)">0</button><button id="b">B</button><button id="c" style="background-color: blue">C</button></main>')})
+  await new Promise(r=>server.listen(0,'127.0.0.1',r))
+  const extension=path.join(root,'extension')
+  await fs.cp(path.resolve(__dirname,'../extension'),extension,{recursive:true})
+  const mp=path.join(extension,'manifest.json'),manifest=JSON.parse(await fs.readFile(mp,'utf8'))
+  manifest.host_permissions=['http://127.0.0.1/*']
+  await fs.writeFile(mp,JSON.stringify(manifest))
+  ctx=await chromium.launchPersistentContext(path.join(root,'profile'),{channel:'chromium',headless:true,args:['--disable-extensions-except='+extension,'--load-extension='+extension]})
+  const worker=ctx.serviceWorkers()[0]||await ctx.waitForEvent('serviceworker',{timeout:15000})
+  const tab=await ctx.newPage();await tab.goto('http://127.0.0.1:'+server.address().port)
+  const tabId=await worker.evaluate(async url=>(await chrome.tabs.query({})).find(t=>t.url===url)?.id,tab.url())
+  const origin='chrome-extension://'+new URL(worker.url()).hostname+'/'
+  for(const type of ['editor','panel']){
+   const p=await ctx.newPage();await p.goto(origin+type+'.html?tab='+tabId)
+   if(type==='editor'){
+    await p.waitForFunction(()=>document.querySelector('[role=status]')?.textContent==='已绑定目标网页')
+    await p.getByRole('switch').click()
+    await p.waitForFunction(()=>document.querySelector('[role=status]')?.textContent==='编辑模式已启用')
+   }else{
+    await p.waitForFunction(()=>Boolean(targetTab?.id))
+    await p.locator('#start').click()
+    await p.waitForFunction(()=>document.querySelector('#status').textContent.startsWith('选择已启用'))
+   }
+   const before=Number(await tab.locator('#a').textContent())
+   await tab.locator('#a').click()
+   await tab.locator('#b').click()
+   assert.equal(Number(await tab.locator('#a').textContent()),before)
+   assert.equal(await tab.locator('#c').evaluate(n=>getComputedStyle(n).outlineColor),'rgb(255, 80, 80)')
+   // No STOP button and no page refresh: actually destroy the UI document.
+   await p.close()
+   await tab.waitForFunction(()=>document.querySelector('#a').getAttribute('style')===null&&document.querySelector('#b').getAttribute('style')===null&&document.querySelector('#c').getAttribute('style')==='background-color: blue')
+   await tab.locator('#a').click()
+   assert.equal(Number(await tab.locator('#a').textContent()),before+1)
+  }
+ }finally{await ctx?.close();if(server)await new Promise(r=>server.close(r));await fs.rm(root,{recursive:true,force:true})}
+})

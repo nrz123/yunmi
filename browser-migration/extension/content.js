@@ -2,13 +2,43 @@
  if(globalThis.__yunmiPicker)return
  const picker=YunmiDOM.create(data=>chrome.runtime.sendMessage({type:'YUNMI_SELECTION',data}).catch(()=>{}))
  globalThis.__yunmiPicker=picker
+ // Only the active UI port owns the picker. Chrome disconnects it when the
+ // panel/editor document closes, navigates away or is destroyed.
+ let owner=null
+ function stopOwner(port){
+  if(owner!==port)return
+  owner=null
+  picker.stop()
+ }
+ chrome.runtime.onConnect.addListener(port=>{
+  if(port.name!=='yunmi-picker-v1'||port.sender?.id!==chrome.runtime.id)return
+  port.onMessage.addListener(m=>{
+   if(m?.type!=='start')return
+   if(owner&&owner!==port){const old=owner;stopOwner(old);try{old.disconnect()}catch{}}
+   owner=port
+   picker.start()
+   try{port.postMessage({type:'ready'})}catch{stopOwner(port)}
+  })
+  port.onDisconnect.addListener(()=>stopOwner(port))
+ })
+ window.addEventListener('pagehide',()=>{
+  const p=owner
+  if(p){stopOwner(p);try{p.disconnect()}catch{}}
+ })
+ // Extension reload can invalidate a content-script context. Never intercept
+ // a fresh user click with a picker whose extension no longer exists.
+ function checkContext(){
+  try{if(chrome.runtime?.id)return}catch{}
+  if(owner)stopOwner(owner)
+ }
+ for(const type of ['mouseover','mouseout','click'])document.addEventListener(type,checkContext,true)
  chrome.runtime.onMessage.addListener((m,s,reply)=>{
   if(s.id!==chrome.runtime.id)return
   try{
    let value
    switch(m.type){
-    case 'YUNMI_START':picker.start();break
-    case 'YUNMI_STOP':picker.stop();break
+    case 'YUNMI_START':throw Error('请重新打开新版编辑器以建立选择连接')
+    case 'YUNMI_STOP':{const p=owner;if(p){stopOwner(p);try{p.disconnect()}catch{}}else picker.stop();break}
     case 'YUNMI_CLEAR':picker.clear();break
     case 'YUNMI_SELECT_SIMILAR':value=picker.selectSimilar();if(!value)throw Error('没有待选中的相似元素');break
     case 'YUNMI_XPATHS':value=picker.xpaths(m.list);break
