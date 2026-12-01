@@ -5,8 +5,6 @@ const path=require('node:path')
 const crypto=require('node:crypto')
 const {randomUUID}=require('node:crypto')
 const {makeTask}=require('../extension/task-builder.js')
-const {ChromeAdapter,normalizeUrl}=require('../chrome-adapter.cjs')
-const {run}=require('../run-task.cjs')
 const root=process.env.YUNMI_NATIVE_DATA||path.join(os.homedir(),'.yunmi-native')
 const MAX=256*1024
 const idOk=id=>typeof id==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)
@@ -16,6 +14,13 @@ async function write(id,suffix,data){
     const target=filename(id,suffix),tmp=target+'.'+randomUUID()+'.tmp'
     try{await fs.writeFile(tmp,JSON.stringify(data),{mode:0o600,flag:'wx'});await fs.rename(tmp,target)}
     finally{await fs.rm(tmp,{force:true})}
+}
+function validateUrl(value){
+    let text=String(value||'').trim()
+    if(!/^https?:\\/\\//i.test(text))text='https://'+text
+    const url=new URL(text)
+    if(!['http:','https:'].includes(url.protocol)||url.username||url.password)throw new Error('INVALID_URL')
+    return url.href
 }
 const summary=rows=>({count:rows.length,preview:rows.slice(0,10).map(row=>row.slice(0,32).map(field=>({name:field.name||field.key,value:String(field.value??'').slice(0,200)})))})
 async function storeAssets(rows,taskId){
@@ -58,7 +63,7 @@ async function dispatch(m,{signal,onProgress,abort}={}){
                     if(!step||!allowed.has(step.nodeName)||++count>500||typeof step.key!=='string'||keys.has(step.key))throw Error('INVALID_NODE')
                     keys.add(step.key)
                     if(step.List!=null&&!Array.isArray(step.List))throw Error('INVALID_LIST')
-                    if(step.nodeName==='NavigateAction')for(const item of step.List||[])if(item?.value)normalizeUrl(item.value)
+                    if(step.nodeName==='NavigateAction')for(const item of step.List||[])if(item?.value)validateUrl(item.value)
                     if(step.steps!=null)validate(step.steps,depth+1)
                 }
             }
@@ -81,6 +86,8 @@ async function dispatch(m,{signal,onProgress,abort}={}){
             return {id:task.id,name:task.name,task:task.step}
         }
         case 'run':{
+            const {ChromeAdapter}=require('../chrome-adapter.cjs')
+            const {run}=require('../run-task.cjs')
             const saved=await read(m.id,'-task')
             const task=parseTask(saved.step)
             if(!task||!Array.isArray(task.steps))throw new Error('INVALID_WORKFLOW')
@@ -114,7 +121,7 @@ async function dispatch(m,{signal,onProgress,abort}={}){
             const target=filename(m.id,'-result')
             const stat=await fs.stat(target)
             const offset=Math.max(0,Math.floor(Number(m.offset)||0))
-            const size=Math.min(120*1024,Math.max(1024,Math.floor(Number(m.chunkSize)||120*1024)))
+            const size=Math.min(180*1024,Math.max(1024,Math.floor(Number(m.chunkSize)||180*1024)))
             const handle=await fs.open(target,'r')
             try{
                 const buffer=Buffer.alloc(size)
