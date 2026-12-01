@@ -18,5 +18,9 @@
   },
   "action": {
     "default_title": "Yunmi Collector"
-  }
+  },
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ]
 }

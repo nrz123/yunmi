@@ -36,7 +36,7 @@ function App(){
   chrome.runtime.onMessage.addListener(onMessage);chrome.tabs.onUpdated.addListener(onUpdate)
   return ()=>{chrome.runtime.onMessage.removeListener(onMessage);chrome.tabs.onUpdated.removeListener(onUpdate);chrome.tabs.sendMessage(tabId,{type:'YUNMI_STOP'}).catch(()=>{})}
  },[])
- const pick=async enabled=>act(async()=>{if(enabled)await init();await command(enabled?'YUNMI_START':'YUNMI_STOP');setEdit(enabled);setNotice(enabled?'编辑模式已启用':'浏览模式已启用');if(!enabled)setSelection(null)})
+ const pick=async enabled=>act(async()=>{if(enabled){const u=new URL(targetUrl.current);const allowed=await chrome.permissions.request({origins:[u.protocol+'//'+u.hostname+'/*']});if(!allowed)throw Error('需要授权当前网站才能选择元素');await init()}await command(enabled?'YUNMI_START':'YUNMI_STOP');setEdit(enabled);setNotice(enabled?'编辑模式已启用':'浏览模式已启用');if(!enabled)setSelection(null)})
  const navigate=async u=>{const p=new URL(/^https?:\/\//i.test(u)?u:'https://'+u);if(!['http:','https:'].includes(p.protocol)||p.username||p.password)throw Error('仅支持普通 HTTP(S) 网页');await chrome.tabs.update(tabId,{url:p.href});setUrl(p.href);setEdit(false);setSelection(null)}
  const go=fn=>act(async()=>{await fn()})
  const insert=n=>{add(root,id,n,mode);setId(n.key);redraw()}
