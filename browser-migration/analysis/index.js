@@ -58,13 +58,14 @@ function renderGraph(){
  const s=svg('svg',{width,height,viewBox:'0 0 '+width+' '+height,role:'img','aria-label':'采集数据关系图'})
  const defs=svg('defs'),arrow=svg('marker',{id:'arrow',viewBox:'0 0 10 10',refX:9,refY:5,markerWidth:6,markerHeight:6,orient:'auto-start-reverse'});arrow.append(svg('path',{d:'M0 0 L10 5 L0 10 z',fill:'#71849c'}));defs.append(arrow);s.append(defs)
  const positions=new Map(graph.nodes.map((n,i)=>[n.id,{...n,x:90+i%cols*180,y:50+Math.floor(i/cols)*90}]))
+ const directedPairs=new Set(graph.links.map(l=>JSON.stringify([l.from,l.to])))
  for(const l of graph.links){
   const a=positions.get(l.from),b=positions.get(l.to),dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy)||1
   // Intersect the actual node rectangle rather than drawing arrowheads
   // inside it. Draw reverse edges on opposite sides for readability.
   const scale=Math.min(70/Math.max(1e-9,Math.abs(dx)),19/Math.max(1e-9,Math.abs(dy)))
   const ax=a.x+dx*scale,ay=a.y+dy*scale,bx=b.x-dx*scale,by=b.y-dy*scale
-  const reverse=graph.links.some(x=>x.from===l.to&&x.to===l.from)
+  const reverse=directedPairs.has(JSON.stringify([l.to,l.from]))
   const bend=reverse?22:0,cx=(ax+bx)/2-dy/d*bend,cy=(ay+by)/2+dx/d*bend
   s.append(svg('path',{d:'M'+ax+' '+ay+' Q'+cx+' '+cy+' '+bx+' '+by,fill:'none',stroke:'#71849c','stroke-width':Math.min(4,1+Math.log2(l.count)),'marker-end':'url(#arrow)'}),svg('text',{x:(ax+bx+2*cx)/4,y:(ay+by+2*cy)/4-4,'text-anchor':'middle',class:'edge-label'},l.text.slice(0,14)+(l.count>1?' ×'+l.count:'')))
   const tr=el('tr');tr.append(el('td',a.text),el('td',l.text),el('td',b.text),el('td',l.count));$('edges').append(tr)

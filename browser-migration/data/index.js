@@ -1,5 +1,6 @@
 import nativeClient from '../extension/native-client.js'
-import {columns,fieldIndex,cell,filterRows,matrix,csv} from './table-model.cjs'
+import {columns,indexRow,fieldIndex,createFilter,matrix,csv} from './table-model.cjs'
+import {readResultBytes} from './result-reader.cjs'
 import ExcelJS from 'exceljs'
 const native=m=>nativeClient.request(m)
 const taskId=new URLSearchParams(location.search).get('task')
@@ -9,14 +10,15 @@ const size=25,historySize=30
 function status(message,error=false){$('status').textContent=message;$('status').classList.toggle('error',error)}
 function el(tag,text){const node=document.createElement(tag);if(text!=null)node.textContent=String(text);return node}
 function button(text,fn){const b=el('button',text);b.type='button';b.onclick=fn;return b}
-function filtered(){return filterRows(state.result?.rows||[],state.cols,$('search').value,$('field').value)}
+const emptyRows=[],filter=createFilter()
+function filtered(){return filter(state.result?.rows||emptyRows,state.cols,$('search').value,$('field').value)}
 function updateButtons(){
  const has=!!state.result
  for(const input of document.querySelectorAll('#tbody input,#tbody button,#editSave'))input.disabled=state.busy
  for(const id of ['refresh','csv','xlsx','json','delete','deleteResult','prev','next','selectPage','search','field','scope'])$(id).disabled=state.busy||!has
  $('delete').disabled=state.busy||!state.selected.size
  $('analyze').disabled=state.busy||!has
- $('openMedia').disabled=state.busy||!has||!state.result.rows.some(row=>row.some(f=>f.asset))
+ $('openMedia').disabled=state.busy||!has||!state.hasMedia
  $('historyPrev').disabled=state.busy||state.historyOffset===0
  $('historyNext').disabled=state.busy||state.historyOffset+historySize>=state.historyTotal
  $('reload').disabled=state.busy
@@ -35,29 +37,19 @@ async function history(){
  $('historyCount').textContent='历史结果 '+r.total+' 次'
 }
 function clearResult(){
- state.result=null;state.revision=null;state.cols=[];state.selected.clear();state.page=0;editing=null
+ state.result=null;state.revision=null;state.hasMedia=false;state.cols=[];state.selected.clear();state.page=0;editing=null
  $('search').value='';$('field').replaceChildren(new Option('所有字段',''));$('history').value=''
  $('resultInfo').textContent='尚未选择结果';$('media').textContent=''
  render()
 }
 async function load(id){
  status('正在读取完整采集结果…')
- const chunks=[];let offset=0,revision=null,total=null
- while(true){
-  const p=await native({type:'resultChunk',id,offset,chunkSize:180*1024,...(revision?{revision}:{})})
-  if(revision&&p.revision!==revision||total!==null&&p.totalBytes!==total)throw Error('RESULT_CHANGED')
-  revision=p.revision;total=p.totalBytes
-  const bytes=Uint8Array.from(atob(p.chunk),c=>c.charCodeAt(0))
-  if(p.offset!==offset||p.nextOffset!==offset+bytes.length||p.totalBytes>22*1024*1024||(!p.done&&!bytes.length))throw Error('结果文件读取异常')
-  chunks.push(bytes);offset=p.nextOffset
-  if(p.done){if(offset!==total)throw Error('结果文件读取异常');break}
- }
- const raw=await new Blob(chunks).arrayBuffer()
+ const raw=await readResultBytes(native,id)
  const r=JSON.parse(new TextDecoder().decode(raw))
  if(r.id!==id||!Array.isArray(r.rows)||r.rows.some(row=>!Array.isArray(row)))throw Error('采集结果格式错误')
  const hash=await crypto.subtle.digest('SHA-256',raw)
  state.revision=Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('')
- state.result=r;state.cols=columns(r.rows);state.selected.clear();state.page=0
+ state.result=r;state.hasMedia=r.rows.some(row=>row.some(f=>f.asset));state.cols=columns(r.rows);state.selected.clear();state.page=0
  $('search').value='';$('field').replaceChildren(new Option('所有字段',''))
  for(const c of state.cols)$('field').add(new Option(c.label,c.id))
  $('resultInfo').textContent=(r.taskName||'采集结果')+' · '+r.rows.length+' 条 · '+new Date(r.createdAt).toLocaleString()+' · '+id
@@ -82,8 +74,9 @@ function render(){
   const tr=el('tr'),td=el('td'),check=el('input');check.type='checkbox';check.checked=state.selected.has(index);check.setAttribute('aria-label','选择第 '+(index+1)+' 行')
   check.onchange=()=>{check.checked?state.selected.add(index):state.selected.delete(index);render()}
   td.append(check);tr.append(td,el('td',index+1))
+  const lookup=indexRow(row)
   for(const col of state.cols){
-   const f=fieldIndex(row,col),value=cell(row,col),cellTd=el('td')
+   const f=fieldIndex(row,col,lookup),value=f<0?'':String(row[f].value??''),cellTd=el('td')
    const text=el('div',value||'');text.className='cell';text.title=value.slice(0,1000);cellTd.append(text)
    if(f>=0&&row[f].asset){cellTd.append(el('small','已保存媒体'+(row[f].mediaMethod==='mse'?' · MSE 合并':'')+(row[f].mediaBytes?' · '+Math.round(row[f].mediaBytes/1024)+' KB':'')))}
    if(f>=0&&row[f].mediaError){const error=el('small','视频采集失败：'+row[f].mediaError);error.className='error';cellTd.append(error)}

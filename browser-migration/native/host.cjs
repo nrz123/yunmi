@@ -163,21 +163,50 @@ async function dispatch(m,{signal,onProgress,abort}={}){
             }finally{clearTimeout(timeout);await adapter.close().catch(()=>{})}
         }
         case 'listResults':{
-            const entries=(await fs.readdir(root)).filter(f=>f.endsWith('-result.json')&&idOk(f.slice(0,-12)))
             if(m.taskId!=null&&!idOk(m.taskId))throw Error('INVALID_ID')
-            const ordered=(await Promise.all(entries.map(async f=>{const id=f.slice(0,-12);if(m.taskId&&(await read(id,'-result').catch(()=>null))?.taskId!==m.taskId)return null;return {id,mtime:(await fs.stat(path.join(root,f)).catch(()=>({mtimeMs:0}))).mtimeMs}}))).filter(Boolean)
-            ordered.sort((a,b)=>b.mtime-a.mtime||a.id.localeCompare(b.id))
-            const offset=Math.max(0,Math.floor(Number(m.offset)||0)),limit=Math.min(50,Math.max(1,Math.floor(Number(m.limit)||30)))
-            const results=[]
-            for(const item of ordered.slice(offset,offset+limit)){
-                try{
-                    const r=await read(item.id,'-result')
-                    if(!Array.isArray(r.rows))throw Error('INVALID_ROWS')
-                    const task=await read(r.taskId,'-task').catch(()=>null)
-                    results.push({id:item.id,taskId:r.taskId,taskName:String(r.taskName||task?.name||'历史任务').slice(0,100),createdAt:r.createdAt,count:r.rows.length})
-                }catch(e){results.push({id:item.id,error:'结果文件无法读取'})}
+            const entries=(await fs.readdir(root)).filter(f=>f.endsWith('-result.json')&&idOk(f.slice(0,-12)))
+            const ordered=[]
+            // Limit open files and retain only metadata, not entire result rows.
+            for(let i=0;i<entries.length;i+=16){
+                const batch=await Promise.all(entries.slice(i,i+16).map(async f=>{
+                    const id=f.slice(0,-12)
+                    const stat=await fs.stat(path.join(root,f)).catch(()=>null)
+                    return {id,mtime:stat?.mtimeMs??0}
+                }))
+                ordered.push(...batch)
             }
-            return {results,total:ordered.length,offset}
+            ordered.sort((a,b)=>b.mtime-a.mtime||a.id.localeCompare(b.id))
+            const offset=Math.max(0,Math.floor(Number(m.offset)||0))
+            const limit=Math.min(50,Math.max(1,Math.floor(Number(m.limit)||30)))
+            const names=new Map()
+            async function metadata(id,r){
+                if(!Array.isArray(r.rows))throw Error('INVALID_ROWS')
+                if(!r.taskName&&!names.has(r.taskId)){
+                    const task=await read(r.taskId,'-task').catch(()=>null)
+                    names.set(r.taskId,task?.name||'历史任务')
+                }
+                return {id,taskId:r.taskId,taskName:String(r.taskName||names.get(r.taskId)||'历史任务').slice(0,100),createdAt:r.createdAt,count:r.rows.length}
+            }
+            const results=[]
+            let total=0
+            // Without a task filter, only read the requested page. With a
+            // filter, scan once, parse each result at most once, retain page
+            // metadata only, and keep the count exact.
+            const candidates=m.taskId?ordered:ordered.slice(offset,offset+limit)
+            for(const {id} of candidates){
+                try{
+                    const r=await read(id,'-result')
+                    if(m.taskId&&r.taskId!==m.taskId)continue
+                    const index=total++
+                    if(!m.taskId||(index>=offset&&index<offset+limit)){
+                        try{results.push(await metadata(id,r))}
+                        catch{results.push({id,error:'结果文件无法读取'})}
+                    }
+                }catch{
+                    if(!m.taskId)results.push({id,error:'结果文件无法读取'})
+                }
+            }
+            return {results,total:m.taskId?total:ordered.length,offset}
         }
         case 'deleteResult':{
             const target=filename(m.id,'-result'),lock=target+'.lock'

@@ -1,5 +1,5 @@
 // Local relationship analysis. No DOM, GoJS, or network dependencies.
-const {fieldIndex}=require('../data/table-model.cjs')
+const {fieldIndex,indexRow}=require('../data/table-model.cjs')
 const fail=m=>{throw Error(m)}
 function str(v,max=160){if(typeof v!=='string'&&typeof v!=='number')fail('INVALID_MODEL_TEXT');const s=String(v);if(s.length>max)fail('MODEL_TEXT_TOO_LONG');return s}
 function array(v){if(typeof v==='string')v=JSON.parse(v);if(!Array.isArray(v))fail('INVALID_MODEL_ARRAY');return v}
@@ -48,9 +48,9 @@ function buildGraph(raw,sources,{offset=0,limit=25}={}){
   const templates=byTask.get(s.taskId)||[],set=new Set(templates.map(n=>n.key))
   const rules=model.links.filter(l=>set.has(l.from)&&set.has(l.to))
   for(let i=0;i<s.rows.length;i++){
-   const row=s.rows[i],mapped=new Map();processed++
+   const row=s.rows[i],mapped=new Map(),index=indexRow(row);processed++
    for(const n of templates){
-    const j=fieldIndex(row,{key:n.column,occurrence:n.occurrence})
+    const j=fieldIndex(row,{key:n.column,occurrence:n.occurrence},index)
     if(j<0)continue
     let value=String(row[j].value??'')
     if(value.length>4096){skippedLongValues++;continue}
