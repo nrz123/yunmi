@@ -1,22 +1,51 @@
-let tabId, pageUrl, selection, savedId, busy=false
+let tabId, pageUrl, documentId, selection, savedId, busy=false, selecting=false
+const boundTab=Number(new URLSearchParams(location.search).get('tab'))||null
+let targetTab
 const output=document.querySelector('#output')
 const status=document.querySelector('#status')
 const tasks=document.querySelector('#tasks')
 const show=x=>{output.value=JSON.stringify(x,null,2)}
+async function target(){
+    return boundTab?chrome.tabs.get(boundTab):(await chrome.tabs.query({active:true,currentWindow:true}))[0]
+}
+async function refreshTarget(){
+    try{targetTab=await target()}catch{targetTab=null}
+}
+refreshTarget()
+chrome.tabs.onActivated.addListener(()=>{if(!boundTab)refreshTarget()})
+chrome.tabs.onUpdated.addListener((id,change)=>{
+    if(id===targetTab?.id)refreshTarget()
+    if(id===tabId&&(change.status==='loading'||change.url)){
+        selecting=false;selection=null;documentId=null;output.value=''
+        status.textContent='网页已变化，请重新点击开始选择'
+    }
+})
 async function command(type) {
     try {
         if(type==='YUNMI_START'){
-            const [tab]=await chrome.tabs.query({active:true,currentWindow:true})
-            if(!tab?.id||!/^https?:/.test(tab.url||''))throw new Error('请打开普通网页并点击扩展图标授予访问权限')
-            tabId=tab.id;pageUrl=tab.url;selection=null;savedId=null;output.value=''
-            await chrome.scripting.executeScript({target:{tabId},files:['dom-core.js','content.js']})
+            status.textContent='正在启用网页元素选择…'
+            // Cache the active tab before the click so the permission prompt is
+            // invoked directly from the user's gesture, without an intervening await.
+            const tab=targetTab
+            if(!tab?.id||!/^https?:/.test(tab.url||''))throw new Error('请在普通 HTTP(S) 网页点击工具栏云觅图标，再开始选择')
+            const url=new URL(tab.url)
+            const granted=await chrome.permissions.request({origins:[url.protocol+'//'+url.hostname+'/*']})
+            if(!granted)throw new Error('未授权当前网站，无法选择元素')
+            const current=await chrome.tabs.get(tab.id)
+            if(!current.url||new URL(current.url).origin!==url.origin)throw new Error('网页已切换，请重新开始选择')
+            if(selecting&&tabId!==tab.id)await chrome.tabs.sendMessage(tabId,{type:'YUNMI_STOP'},{frameId:0}).catch(()=>{})
+            tabId=tab.id;pageUrl=current.url;selection=null;savedId=null;output.value='';selecting=false
+            const injected=await chrome.scripting.executeScript({target:{tabId,frameIds:[0]},files:['dom-core.js','content.js']})
+            documentId=injected[0]?.documentId
         }
         if(tabId==null)throw new Error('请先开始选择')
-        const response=await chrome.tabs.sendMessage(tabId,{type})
-        if(!response?.ok)throw new Error('页面选择器未就绪')
-        status.textContent=type==='YUNMI_START'?'选择已启用':'操作完成'
-        if(type==='YUNMI_CLEAR'){selection=null;savedId=null;output.value=''}
-    }catch(e){status.textContent=e.message}
+        const response=await chrome.tabs.sendMessage(tabId,{type},{frameId:0})
+        if(!response?.ok)throw new Error(response?.error||'页面选择器未就绪')
+        if(type==='YUNMI_START')selecting=true
+        if(type==='YUNMI_STOP')selecting=false
+        status.textContent=type==='YUNMI_START'?'选择已启用：请移动鼠标到目标网页并点击元素':'操作完成'
+        if(type==='YUNMI_CLEAR'||type==='YUNMI_STOP'){selection=null;savedId=null;output.value=''}
+    }catch(e){status.textContent='选择操作失败：'+(e.message||String(e));console.error(e)}
 }
 function native(message){
     return new Promise((resolve,reject)=>{
@@ -66,11 +95,11 @@ document.querySelector('#run').onclick=()=>action(async()=>{
 })
 document.querySelector('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(output.value);status.textContent='已复制'}catch(e){status.textContent=e.message}}
 chrome.runtime.onMessage.addListener((message,sender)=>{
-    if(!busy&&sender.id===chrome.runtime.id&&sender.tab?.id===tabId&&message.type==='YUNMI_SELECTION'&&sender.url===pageUrl){
-        selection=message.data;savedId=null;tasks.value='';show(selection)
+    if(!busy&&selecting&&sender.id===chrome.runtime.id&&sender.tab?.id===tabId&&sender.frameId===0&&message.type==='YUNMI_SELECTION'&&(documentId?sender.documentId===documentId:sender.url===pageUrl)){
+        selection=message.data;savedId=null;tasks.value='';show(selection);status.textContent='已选择元素，可以生成采集任务'
     }
 })
 
-document.querySelector('#editor').onclick=async()=>{try{const [tab]=await chrome.tabs.query({active:true,currentWindow:true});if(!tab?.id)throw Error('请先打开目标网页');location.assign(chrome.runtime.getURL('editor.html')+'?tab='+tab.id)}catch(e){status.textContent=e.message}}
+document.querySelector('#editor').onclick=async()=>{try{const tab=await target();if(!tab?.id)throw Error('请先打开目标网页');location.assign(chrome.runtime.getURL('editor.html')+'?tab='+tab.id)}catch(e){status.textContent=e.message}}
 
-document.querySelector('#editorWindow').onclick=async()=>{try{const [tab]=await chrome.tabs.query({active:true,currentWindow:true});if(!tab?.id)throw Error('请先打开目标网页');await chrome.windows.create({url:chrome.runtime.getURL('editor.html')+'?tab='+tab.id,type:'popup',width:1000,height:850})}catch(e){status.textContent=e.message}}
+document.querySelector('#editorWindow').onclick=async()=>{try{const tab=await target();if(!tab?.id)throw Error('请先打开目标网页');await chrome.windows.create({url:chrome.runtime.getURL('editor.html')+'?tab='+tab.id,type:'popup',width:1000,height:850})}catch(e){status.textContent=e.message}}
