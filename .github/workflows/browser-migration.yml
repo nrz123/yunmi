@@ -32,6 +32,7 @@ jobs:
           node --check native/host.cjs
           node --check native/register.cjs
           node --check extension/task-builder.js
+          npm run build:editor
           set -o pipefail
           npm test | tee results.tap
       - uses: actions/upload-artifact@v4
@@ -39,3 +40,8 @@ jobs:
         with:
           name: migration-results
           path: browser-migration/results.tap
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: yunmi-chrome-extension
+          path: browser-migration/extension/

@@ -1,12 +1,20 @@
 {
   "name": "yunmi-browser-migration",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "scripts": {
     "test": "node --test tests/*.test.cjs",
-    "register-native": "node native/register.cjs"
+    "register-native": "node native/register.cjs",
+    "build:editor": "node build-editor.cjs"
   },
   "dependencies": {
-    "playwright": "1.56.1"
+    "playwright": "1.56.1",
+    "react": "18.2.0",
+    "react-dom": "18.2.0",
+    "antd": "5.13.2",
+    "@ant-design/icons": "5.2.6"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
   }
 }

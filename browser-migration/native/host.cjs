@@ -28,6 +28,27 @@ async function dispatch(m){
             await write(item.id,'-task',item)
             return {id:item.id,name:item.name,task:item.step}
         }
+        case 'saveWorkflow':{
+            const task=typeof m.task==='string'?JSON.parse(m.task):m.task
+            const allowed=new Set(['NavigateAction','CookieAction','EnterTextAction','ClickAction','ExtractDataAction','LoopAction','BranchAction','WaitAction','EditAction','PageAction','QuitAction'])
+            let count=0;const keys=new Set()
+            function validate(steps,depth=0){
+                if(!Array.isArray(steps)||depth>32)throw Error('INVALID_WORKFLOW')
+                for(const s of steps){
+                    if(!s||!allowed.has(s.nodeName)||++count>500||typeof s.key!=='string'||keys.has(s.key))throw Error('INVALID_NODE')
+                    keys.add(s.key)
+                    if(s.List!=null&&!Array.isArray(s.List))throw Error('INVALID_LIST')
+                    if(s.nodeName==='NavigateAction')for(const v of s.List||[]){const u=new URL(v.value);if(!['http:','https:'].includes(u.protocol)||u.username||u.password)throw Error('INVALID_URL')}
+                    if(s.steps!=null)validate(s.steps,depth+1)
+                }
+            }
+            validate(task?.steps)
+            const id=m.id||randomUUID()
+            if(m.id)await read(id,'-task')
+            const item={id,name:String(m.name||'新建任务').slice(0,100),step:task,createdAt:new Date().toISOString()}
+            await write(id,'-task',item)
+            return {id,name:item.name}
+        }
         case 'list':{
             const files=(await fs.readdir(root)).filter(f=>f.endsWith('-task.json')).sort().slice(0,100)
             const tasks=[]
@@ -39,6 +60,7 @@ async function dispatch(m){
         }
         case 'run':{
             const t=await read(m.id,'-task')
+            if(t.step.proxy||t.step.userAgent)throw Error('LEGACY_PROXY_OR_USER_AGENT_UNSUPPORTED')
             const adapter=new ChromeAdapter()
             const abort=new AbortController()
             const timeout=setTimeout(()=>{abort.abort();adapter.close().catch(()=>{})},90000)

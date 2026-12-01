@@ -70,3 +70,5 @@ chrome.runtime.onMessage.addListener((message,sender)=>{
         selection=message.data;savedId=null;tasks.value='';show(selection)
     }
 })
+
+document.querySelector('#editor').onclick=async()=>{try{const [tab]=await chrome.tabs.query({active:true,currentWindow:true});if(!tab?.id)throw Error('请先打开目标网页');await chrome.tabs.create({url:chrome.runtime.getURL('editor.html')+'?tab='+tab.id})}catch(e){status.textContent=e.message}}
