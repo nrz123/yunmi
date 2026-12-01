@@ -5,7 +5,7 @@ test('canvas clicks execute selected node immediately, repeated clicks, nested s
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'yunmi-preview-'))
  let ctx,server
  try{
-  server=http.createServer((q,r)=>{r.setHeader('content-type','text/html');r.end('<h1 id="title">Original</h1><input id="input"><button id="hit" onclick="this.textContent=String(Number(this.textContent)+1)">0</button><main><article><button onclick="this.textContent=String(Number(this.textContent)+1)">0</button><h2>Alpha</h2></article><article><button onclick="this.textContent=String(Number(this.textContent)+1)">0</button><h2>Beta</h2></article></main><div style="height:3000px"></div>')})
+  server=http.createServer((q,r)=>{r.setHeader('content-type','text/html');r.end('<h1 id="title">Original</h1><input id="input"><button id="hit" onclick="this.textContent=String(Number(this.textContent)+1)">0</button><a id="next" href="/clicked">next page</a><main><article><button onclick="this.textContent=String(Number(this.textContent)+1)">0</button><h2>Alpha</h2></article><article><button onclick="this.textContent=String(Number(this.textContent)+1)">0</button><h2>Beta</h2></article></main><div style="height:3000px"></div>')})
   await new Promise(r=>server.listen(0,'127.0.0.1',r))
   const url='http://127.0.0.1:'+server.address().port
   const extension=path.join(root,'extension')
@@ -25,6 +25,7 @@ test('canvas clicks execute selected node immediately, repeated clicks, nested s
   const steps=[
    {key:'nav',nodeName:'NavigateAction',List:[{value:url+'/next'}],steps:[]},
    {key:'click',nodeName:'ClickAction',XPath:'//button[@id="hit"]'},
+   {key:'clicknav',nodeName:'ClickAction',XPath:'//a[@id="next"]'},
    {key:'input',nodeName:'EnterTextAction',XPath:'//input[@id="input"]',List:[{value:'Hello Yunmi'}],steps:[]},
    {key:'edit',nodeName:'EditAction',XPath:'//h1[@id="title"]',List:[{name:'textContent',value:'Edited'}]},
    {key:'loop',nodeName:'LoopAction',List:[{value:'//article'}],steps:[
@@ -59,6 +60,25 @@ test('canvas clicks execute selected node immediately, repeated clicks, nested s
   await p.getByRole('button',{name:'预览 / 执行当前节点',exact:true}).click()
   await status('已执行 点击元素');assert.equal(await tab.locator('#hit').textContent(),'3')
   await p.locator('.preview-mode input[type=checkbox]').check()
+  // The user should not have to toggle editing after executing navigation.
+  await p.getByRole('switch').click()
+  await status('编辑模式已启用')
+  await select('clicknav');await tab.waitForURL(url+'/clicked')
+  await status('编辑模式已启用')
+  await tab.locator('#title').click()
+  await p.getByRole('button',{name:'采集数据',exact:true}).waitFor()
   await select('nav');await tab.waitForURL(url+'/next')
+  await status('编辑模式已启用')
+  await tab.locator('#title').click()
+  await p.getByRole('button',{name:'采集数据',exact:true}).waitFor()
+  await tab.reload();await status('编辑模式已启用')
+  await tab.locator('#title').click()
+  await p.getByRole('button',{name:'采集数据',exact:true}).waitFor()
+  // SPA URL changes are not a new document, but must also clear old selection.
+  await tab.evaluate(()=>history.pushState({},'', '/spa'))
+  await p.waitForFunction(()=>document.querySelector('[aria-label="网页地址"]')?.value.endsWith('/spa'))
+  await status('编辑模式已启用')
+  await tab.locator('#title').click()
+  await p.getByRole('button',{name:'采集数据',exact:true}).waitFor()
  }finally{await ctx?.close();if(server)await new Promise(r=>server.close(r));await fs.rm(root,{recursive:true,force:true})}
 })

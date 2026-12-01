@@ -59,3 +59,6 @@ Clicking the extension toolbar icon opens the full workflow editor directly in t
 
 ## Picker lifecycle (0.3.9)
 The editor and legacy panel own a long-lived top-frame Chrome Port while element selection is enabled. Closing the UI or disconnecting the port stops the picker and restores styles; switching targets, navigating, or explicitly returning to browsing mode also releases the selection connection. A second owner replaces the first. Refresh a target page once after upgrading if an old content script is still active.
+
+## Navigation during editing (0.3.11)
+The full editor remembers editing intent across navigation within the same authorized origin and reconnects when the tab finishes loading. SPA URL changes also reset selection and reconnect. Cross-origin navigation or selecting another tab stops editing until the user explicitly enables it again. Element selection events in the full editor use the current document's owning port, not a global URL comparison. Closing the editor still stops the port and clears highlights.

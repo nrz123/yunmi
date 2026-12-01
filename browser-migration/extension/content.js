@@ -1,10 +1,15 @@
 (() => {
  if(globalThis.__yunmiPicker)return
- const picker=YunmiDOM.create(data=>chrome.runtime.sendMessage({type:'YUNMI_SELECTION',data}).catch(()=>{}))
+ let owner=null,expires=0,watchdog=null
+ const picker=YunmiDOM.create(data=>{
+  if(!owner)return
+  try{owner.postMessage({type:'selection',data})}catch{}
+  // The retired simple panel still consumes the legacy event.
+  chrome.runtime.sendMessage({type:'YUNMI_SELECTION',data}).catch(()=>{})
+ })
  globalThis.__yunmiPicker=picker
  // Only the active UI port owns the picker. Chrome disconnects it when the
  // panel/editor document closes, navigates away or is destroyed.
- let owner=null,expires=0,watchdog=null
  const leaseMs=10000
  function stopOwner(port){
   if(owner!==port)return

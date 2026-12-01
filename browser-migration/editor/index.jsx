@@ -25,8 +25,9 @@ function App({initialTabId}){
  const [url,setUrl]=useState(''),[name,setName]=useState('新建任务'),[root,setRoot]=useState({steps:[]}),[id,setId]=useState(null),[selection,setSelection]=useState(null),[edit,setEdit]=useState(false),[busy,setBusy]=useState(false),[saved,setSaved]=useState(null),[list,setList]=useState([]),[result,setResult]=useState(null),[mode,setMode]=useState('auto'),[rev,refresh]=useState(0),[notice,setNotice]=useState('请绑定并授权目标网页')
  const [importOpen,setImportOpen]=useState(false),[importText,setImportText]=useState(''),[importError,setImportError]=useState(''),[text,setText]=useState(null),[settings,setSettings]=useState(false),[top,setTop]=useState(340),[proxy,setProxy]=useState(''),[autoPreview,setAutoPreview]=useState(true),[headless,setHeadless]=useState(false)
  const fieldCounter=useRef(0),targetUrl=useRef(''),revision=useRef(0),runController=useRef(null),actionLock=useRef(false)
- const picker=useRef(null)
- if(!picker.current)picker.current=pickerSession.createSession({onLost:()=>{setEdit(false);setSelection(null);setNotice('网页选择连接已结束，请重新启用编辑模式')}})
+ const picker=useRef(null),editOrigin=useRef(null),pageEpoch=useRef(0),reconnectPending=useRef(false)
+ if(!picker.current)picker.current=pickerSession.createSession({onSelection:data=>setSelection(data),onLost:()=>{setEdit(false);setSelection(null);setNotice('网页选择连接已结束；等待网页加载或重新启用编辑模式')}})
+ const stopPicking=()=>{editOrigin.current=null;reconnectPending.current=false;pageEpoch.current++;picker.current.stop();setEdit(false);setSelection(null)}
  const node=find(root,id)?.node
  const redraw=()=>{setRoot({...root});refresh(x=>x+1)}
  const header=()=> '字段'+(++fieldCounter.current)
@@ -37,7 +38,7 @@ function App({initialTabId}){
  const init=async()=>{if(!tabId)throw Error('请从目标网页打开云觅扩展');const t=await chrome.tabs.get(tabId);if(!/^https?:/i.test(t.url||''))throw Error('当前网页未授权或不支持');return t.url}
  useEffect(()=>{
   let alive=true
-  picker.current.stop();setSelection(null);setEdit(false);targetUrl.current=''
+  stopPicking();targetUrl.current=''
   if(!tabId){setNotice('请选择目标网页，或输入网址打开新网页');return}
   init().then(u=>{
    if(!alive)return
@@ -45,15 +46,71 @@ function App({initialTabId}){
    if(!initialized.current){initialized.current=true;const n=newNode('NavigateAction',{List:[{value:u}]});setRoot(prev=>prev.steps.length?prev:{steps:[n]});setId(prev=>prev??n.key)}
    setNotice('已绑定目标网页')
   }).catch(e=>{if(alive)fail(e)})
-  const onMessage=(m,s)=>{if(m.type==='YUNMI_SELECTION'&&s.id===chrome.runtime.id&&s.tab?.id===tabId&&s.frameId===0&&s.url===targetUrl.current)setSelection(m.data)}
-  const onUpdate=(tid,change)=>{if(tid===tabId&&(change.url||change.status==='loading')){picker.current.stop();revision.current++;if(change.url){targetUrl.current=change.url;setUrl(change.url)}setSelection(null);setEdit(false);setNotice('网页已导航，请重新授权或启用编辑模式')}}
-  const onRemoved=tid=>{if(tid===tabId){setTabId(null);setUrl('')}}
-  chrome.runtime.onMessage.addListener(onMessage);chrome.tabs.onUpdated.addListener(onUpdate);chrome.tabs.onRemoved.addListener(onRemoved)
-  return ()=>{alive=false;chrome.runtime.onMessage.removeListener(onMessage);chrome.tabs.onUpdated.removeListener(onUpdate);chrome.tabs.onRemoved.removeListener(onRemoved);picker.current.stop()}
+  const resume=async(current)=>{
+   if(!alive||!reconnectPending.current||!editOrigin.current)return
+   reconnectPending.current=false
+   const epoch=++pageEpoch.current
+   const valid=()=>alive&&epoch===pageEpoch.current&&Boolean(editOrigin.current)
+   try{
+    const u=new URL(current)
+    if(u.origin!==editOrigin.current||!['http:','https:'].includes(u.protocol)){
+     if(valid()){stopPicking();setNotice('已切换到其他网站，请重新启用编辑模式并授权')}
+     return
+    }
+    const granted=await chrome.permissions.contains({origins:[u.protocol+'//'+u.hostname+'/*']})
+    if(!valid())return
+    if(!granted){stopPicking();setNotice('网页授权已失效，请重新启用编辑模式');return}
+    const tab=await chrome.tabs.get(tabId)
+    if(!valid())return
+    if(tab.status==='loading'){reconnectPending.current=true;return}
+    if(tab.url!==current){reconnectPending.current=true;return}
+    await picker.current.start(tabId)
+    if(!valid())return
+    setEdit(true);setNotice('编辑模式已启用')
+   }catch(e){if(valid()){stopPicking();setNotice('新网页选择器恢复失败：'+(e.message||String(e))+'；请重新启用编辑模式')}}
+  }
+  const onUpdate=(tid,change,tab)=>{
+   if(!alive||tid!==tabId)return
+   const current=change.url||tab.url||targetUrl.current
+   const navigated=Boolean(change.url)||change.status==='loading'
+   if(navigated){
+    pageEpoch.current++;picker.current.stop();revision.current++;setSelection(null)
+    targetUrl.current=current;setUrl(current)
+    if(editOrigin.current){
+     let same=false
+     try{same=new URL(current).origin===editOrigin.current}catch{}
+     if(!same){stopPicking();setNotice('已切换到其他网站，请重新启用编辑模式并授权');return}
+     reconnectPending.current=true;setEdit(true);setNotice('网页正在加载，加载完成后自动恢复编辑模式')
+    }else{setEdit(false);setNotice('网页已导航')}
+   }
+   if(reconnectPending.current&&(change.status==='complete'||(change.url&&tab.status==='complete'))){
+    targetUrl.current=current;setUrl(current);resume(current)
+   }
+  }
+  const onRemoved=tid=>{if(tid===tabId){stopPicking();setTabId(null);setUrl('')}}
+  chrome.tabs.onUpdated.addListener(onUpdate);chrome.tabs.onRemoved.addListener(onRemoved)
+  return ()=>{alive=false;chrome.tabs.onUpdated.removeListener(onUpdate);chrome.tabs.onRemoved.removeListener(onRemoved);editOrigin.current=null;reconnectPending.current=false;pageEpoch.current++;picker.current.stop()}
+
  },[tabId])
- useEffect(()=>{refreshTargets().catch(fail);const close=()=>picker.current.stop();window.addEventListener('pagehide',close);return ()=>{window.removeEventListener('pagehide',close);close()}},[])
- const pick=async enabled=>act(async()=>{if(!tabId||!targetUrl.current)throw Error('请先绑定普通 HTTP(S) 网页');if(enabled){const u=new URL(targetUrl.current);const allowed=await chrome.permissions.request({origins:[u.protocol+'//'+u.hostname+'/*']});if(!allowed)throw Error('需要授权当前网站才能选择元素');const current=await init();if(current!==u.href)throw Error('网页已切换，请重新启用编辑模式');targetUrl.current=current;setUrl(current);await picker.current.start(tabId)}else picker.current.stop();setEdit(enabled);setNotice(enabled?'编辑模式已启用':'浏览模式已启用');if(!enabled)setSelection(null)})
- const navigate=async u=>{u=String(u||'').trim();if(!u||(/^[a-z][a-z0-9+.-]*:\/\//i.test(u)&&!/^https?:\/\//i.test(u)))throw Error('仅支持普通 HTTP(S) 网页');const p=new URL(/^https?:\/\//i.test(u)?u:'https://'+u);if(!['http:','https:'].includes(p.protocol)||p.username||p.password)throw Error('仅支持普通 HTTP(S) 网页');picker.current.stop();if(tabId)await chrome.tabs.update(tabId,{url:p.href});else{const t=await chrome.tabs.create({url:p.href});setTabId(t.id);refreshTargets().catch(()=>{})}setUrl(p.href);setEdit(false);setSelection(null)}
+ useEffect(()=>{refreshTargets().catch(fail);const close=()=>{editOrigin.current=null;reconnectPending.current=false;pageEpoch.current++;picker.current.stop()};window.addEventListener('pagehide',close);return ()=>{window.removeEventListener('pagehide',close);close()}},[])
+ const pick=async enabled=>act(async()=>{
+  if(!enabled){stopPicking();setNotice('浏览模式已启用');return}
+  if(!tabId||!targetUrl.current)throw Error('请先绑定普通 HTTP(S) 网页')
+  const u=new URL(targetUrl.current),epoch=++pageEpoch.current
+  reconnectPending.current=false
+  const allowed=await chrome.permissions.request({origins:[u.protocol+'//'+u.hostname+'/*']})
+  if(!allowed)throw Error('需要授权当前网站才能选择元素')
+  const current=await init()
+  if(epoch!==pageEpoch.current||current!==u.href)throw Error('网页已切换，请重新启用编辑模式')
+  targetUrl.current=current;setUrl(current);editOrigin.current=u.origin
+  try{
+   await picker.current.start(tabId)
+   if(epoch!==pageEpoch.current)return
+   setEdit(true);setNotice('编辑模式已启用')
+  }catch(e){if(epoch===pageEpoch.current){stopPicking();throw e}}
+ })
+
+ const navigate=async u=>{u=String(u||'').trim();if(!u||(/^[a-z][a-z0-9+.-]*:\/\//i.test(u)&&!/^https?:\/\//i.test(u)))throw Error('仅支持普通 HTTP(S) 网页');const p=new URL(/^https?:\/\//i.test(u)?u:'https://'+u);if(!['http:','https:'].includes(p.protocol)||p.username||p.password)throw Error('仅支持普通 HTTP(S) 网页');if(tabId)await chrome.tabs.update(tabId,{url:p.href});else{const t=await chrome.tabs.create({url:p.href});setTabId(t.id);refreshTargets().catch(()=>{})}setUrl(p.href);setSelection(null)}
  const go=fn=>act(async()=>{await fn()})
  const insert=n=>{add(root,id,n,mode);setId(n.key);redraw()}
  const doOperation=async(type,value)=>{const {node:n,selected}=operation(selection,type,value,header);if(type==='extract'&&!selection.useLoop&&node?.nodeName==='ExtractDataAction'){node.List.push(...selected.List);await updata(node)}else{add(root,id,n,'auto');setId(selected.key)}redraw();setSelection(null);await command('YUNMI_CLEAR')}
@@ -163,7 +220,7 @@ function App({initialTabId}){
  const only=Boolean(selection&&(selection.useLoop?(selection.relXPaths||[]).length===1:(selection.absXPaths||[]).length===1))
  const Panel=node&&panels[node.nodeName]
  const renderSteps=steps=><div className="steps">{(steps||[]).map(n=><div className="step-wrap" key={n.key}><button className={'step '+(id===n.key?'selected':'')} draggable onDragStart={e=>e.dataTransfer.setData('application/yunmi-node',n.key)} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();try{const existing=e.dataTransfer.getData('application/yunmi-node'),type=e.dataTransfer.getData('application/yunmi-type');if(existing)relocate(root,existing,n.key,groups.has(n.nodeName)?'child':'after');else if(type)add(root,n.key,newNode(type),'auto');redraw()}catch(err){fail(err)}}} disabled={busy} data-node-key={n.key} onClick={()=>selectNode(n)}>{labels[n.nodeName]||n.nodeName}</button>{n.steps&&<div className="nested">{renderSteps(n.steps)}</div>}</div>)}</div>
- return <main className="editor"><header><Button onClick={()=>go(async()=>{const r=await native({type:'ping'});const tasks=await native({type:'list'});setList(tasks.tasks);setNotice('本地服务已连接 '+r.version)})} disabled={busy}>连接本地服务</Button><Button disabled={!tabId||busy} onClick={()=>go(async()=>{if(!confirm('打开独立编辑窗口？它将使用当前目标网页，但不会复制未保存的流程。'))return;picker.current.stop();setEdit(false);setSelection(null);await chrome.windows.create({url:chrome.runtime.getURL('editor.html')+'?tab='+tabId,type:'popup',width:1000,height:850})})}>独立编辑窗口</Button><Button onClick={()=>go(async()=>{if(!confirm('新建任务？未保存的编辑将丢失。'))return;const u=tabId?await init():'';const n=newNode('NavigateAction',{List:u?[{value:u}]:[]});initialized.current=true;setRoot({steps:[n]});setHeadless(false);setProxy('');setId(n.key);setName('新建任务');setSaved(null);setResult(null);setSelection(null)})}>新建</Button><Input aria-label="任务名" value={name} onChange={e=>setName(e.target.value)}/><Button onClick={()=>go(save)} disabled={busy}>保存</Button><Button onClick={()=>setManageTasks(true)} disabled={busy}>任务管理</Button><Button onClick={()=>go(async()=>{const r=await native({type:'list'});setList(r.tasks)})}>刷新任务列表</Button><select aria-label="已保存任务" value={saved||''} onChange={e=>{const v=e.target.value;if(v)go(async()=>{const r=await native({type:'load',id:v});loadTask(r,true)})}}><option value="">选择任务</option>{list.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select><Button aria-label="导入任务文件" disabled={busy} onClick={()=>{setImportText('');setImportError('');setImportOpen(true)}}>导入</Button><Button onClick={()=>download({name,step:root},'yunmi-task.json')}>导出</Button><Button onClick={()=>{setProxy(root.proxy||'');setHeadless(Boolean(root.headless));setSettings(true)}}>设置</Button><Button onClick={()=>message.info('在目标 Chrome 网页中按 F12 或 Ctrl+Shift+I 打开开发者工具')}>开发者工具</Button><Button onClick={()=>chrome.tabs.create({url:chrome.runtime.getURL('data.html')}).catch(fail)}>采集数据管理</Button><Button type="primary" onClick={runTask} disabled={busy}>运行任务</Button><Button danger onClick={()=>runController.current?.abort()} disabled={!busy}>停止运行</Button></header>
+ return <main className="editor"><header><Button onClick={()=>go(async()=>{const r=await native({type:'ping'});const tasks=await native({type:'list'});setList(tasks.tasks);setNotice('本地服务已连接 '+r.version)})} disabled={busy}>连接本地服务</Button><Button disabled={!tabId||busy} onClick={()=>go(async()=>{if(!confirm('打开独立编辑窗口？它将使用当前目标网页，但不会复制未保存的流程。'))return;stopPicking();await chrome.windows.create({url:chrome.runtime.getURL('editor.html')+'?tab='+tabId,type:'popup',width:1000,height:850})})}>独立编辑窗口</Button><Button onClick={()=>go(async()=>{if(!confirm('新建任务？未保存的编辑将丢失。'))return;const u=tabId?await init():'';const n=newNode('NavigateAction',{List:u?[{value:u}]:[]});initialized.current=true;setRoot({steps:[n]});setHeadless(false);setProxy('');setId(n.key);setName('新建任务');setSaved(null);setResult(null);setSelection(null)})}>新建</Button><Input aria-label="任务名" value={name} onChange={e=>setName(e.target.value)}/><Button onClick={()=>go(save)} disabled={busy}>保存</Button><Button onClick={()=>setManageTasks(true)} disabled={busy}>任务管理</Button><Button onClick={()=>go(async()=>{const r=await native({type:'list'});setList(r.tasks)})}>刷新任务列表</Button><select aria-label="已保存任务" value={saved||''} onChange={e=>{const v=e.target.value;if(v)go(async()=>{const r=await native({type:'load',id:v});loadTask(r,true)})}}><option value="">选择任务</option>{list.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select><Button aria-label="导入任务文件" disabled={busy} onClick={()=>{setImportText('');setImportError('');setImportOpen(true)}}>导入</Button><Button onClick={()=>download({name,step:root},'yunmi-task.json')}>导出</Button><Button onClick={()=>{setProxy(root.proxy||'');setHeadless(Boolean(root.headless));setSettings(true)}}>设置</Button><Button onClick={()=>message.info('在目标 Chrome 网页中按 F12 或 Ctrl+Shift+I 打开开发者工具')}>开发者工具</Button><Button onClick={()=>chrome.tabs.create({url:chrome.runtime.getURL('data.html')}).catch(fail)}>采集数据管理</Button><Button type="primary" onClick={runTask} disabled={busy}>运行任务</Button><Button danger onClick={()=>runController.current?.abort()} disabled={!busy}>停止运行</Button></header>
  <section className="navigation"><select aria-label="目标网页" value={tabId||''} disabled={busy} onFocus={()=>refreshTargets().catch(fail)} onChange={e=>{const next=Number(e.target.value)||null;if(next===tabId)return;setTabId(next)}}><option value="">选择目标网页</option>{tabId&&!targets.some(t=>t.id===tabId)&&<option value={tabId}>{url||'当前网页'}</option>}{targets.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}</select><Button disabled={busy} onClick={()=>go(refreshTargets)}>刷新网页列表</Button><Button disabled={!tabId||busy} onClick={()=>go(()=>chrome.tabs.goBack(tabId))}>←</Button><Button disabled={!tabId||busy} onClick={()=>go(()=>chrome.tabs.reload(tabId))}>刷新</Button><Input aria-label="网页地址" value={url} onChange={e=>setUrl(e.target.value)} onPressEnter={()=>go(()=>navigate(url))}/><Button onClick={()=>go(()=>navigate(url))}>打开</Button><Button disabled={!tabId||busy} onClick={()=>go(async()=>{const t=await chrome.tabs.update(tabId,{active:true});await chrome.windows.update(t.windowId,{focused:true})})}>切换到真实网页</Button><Switch disabled={!tabId||busy} checked={edit} checkedChildren="编辑" unCheckedChildren="浏览" onChange={pick}/></section>
  <div role="status" className="status">{notice}</div><div className="preview-mode"><Checkbox checked={autoPreview} onChange={e=>setAutoPreview(e.target.checked)}>点击流程节点时执行网页操作</Checkbox><small>仅执行当前节点，不运行子流程。</small></div>
  <div className="workspace"><aside><h3>网页操作</h3><p>目标网页位于真实 Chrome 标签页，可与编辑器并排显示。</p><Space wrap>{Boolean(selection?.similarityCount)&&<Button onClick={()=>go(()=>command('YUNMI_SELECT_SIMILAR'))}>一键选中相似元素（{selection.similarityCount}）</Button>}{selection&&!selection.useLoop&&only&&<Button onClick={()=>setText('')}>输入文字</Button>}{selection&&only&&<Button onClick={()=>go(()=>doOperation('click'))}>点击按钮</Button>}{selection&&!selection.useLoop&&only&&<Button onClick={()=>go(()=>doOperation('repeat'))}>循环点击</Button>}{selection&&<Button onClick={()=>go(()=>doOperation('extract'))}>采集数据</Button>}{selection&&!selection.useLoop&&only&&<Button onClick={()=>go(()=>doOperation('branch'))}>条件分支</Button>}<Button onClick={()=>go(async()=>{await command('YUNMI_CLEAR');setSelection(null)})}>取消选择</Button></Space><pre>{selection?JSON.stringify(selection,null,2):'尚未选择元素'}</pre>{result&&<><h3>采集结果 {result.count} 条</h3><pre>{JSON.stringify(result.preview,null,2)}</pre><small>结果编号 {result.resultId}；媒体文件目录：{result.downloadDir||'暂无'}</small><Button onClick={()=>chrome.tabs.create({url:chrome.runtime.getURL('data.html')+'?id='+encodeURIComponent(result.resultId)}).catch(fail)}>查看完整数据表</Button><Button onClick={()=>go(async()=>{const chunks=[];let offset=0,revision=null;while(true){const page=await native({type:'resultChunk',id:result.resultId,offset,chunkSize:180*1024,...(revision?{revision}:{})});if(revision&&page.revision!==revision)throw Error('RESULT_CHANGED');revision=page.revision;const bytes=Uint8Array.from(atob(page.chunk),c=>c.charCodeAt(0));if(page.offset!==offset||page.nextOffset!==offset+bytes.length||(!page.done&&!bytes.length))throw Error('结果读取异常');chunks.push(bytes);offset=page.nextOffset;if(page.done)break}downloadBlob(new Blob(chunks,{type:'application/json'}),'yunmi-results.json')})}>导出完整结果</Button></>}</aside>
