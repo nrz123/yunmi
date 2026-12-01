@@ -84,6 +84,7 @@ async function dispatch(m,{signal,onProgress,abort}={}){
                 }
             }
             validate(task?.steps)
+            if(task?.mseOrigin)require('../mse-capture.cjs').normalizeCaptureOrigin(task.mseOrigin)
             if(task?.proxy){const proxy=new URL(task.proxy);if(!['http:','https:','socks5:'].includes(proxy.protocol))throw Error('UNSUPPORTED_PROXY_PROTOCOL')}
             const id=m.id||randomUUID()
             if(m.id)await read(id,'-task')
@@ -144,7 +145,7 @@ async function dispatch(m,{signal,onProgress,abort}={}){
             const timeout=setTimeout(()=>abort?.('TASK_TIMEOUT'),15*60*1000)
             try{
                 const downloadDir=path.join(os.homedir(),'Downloads','Yunmi',saved.id)
-                await adapter.start({headless:Boolean(task.headless)||process.env.CI==='true',channel:process.env.YUNMI_NATIVE_CHANNEL??'chrome',proxy:task.proxy})
+                await adapter.start({headless:Boolean(task.headless)||process.env.CI==='true',channel:process.env.YUNMI_NATIVE_CHANNEL??'chrome',proxy:task.proxy,mseOrigin:task.mseOrigin})
                 adapter.assetDir=downloadDir
                 adapter.assetPrefix=path.relative(os.homedir(),downloadDir).split(path.sep).join('/')
                 if(runSignal.aborted)throw new Error('TASK_CANCELLED')
@@ -205,7 +206,7 @@ async function dispatch(m,{signal,onProgress,abort}={}){
                     if(!Number.isSafeInteger(m.row)||m.row<0||m.row>=result.rows.length||!Number.isSafeInteger(m.field)||m.field<0||m.field>=result.rows[m.row].length||typeof m.value!=='string'||m.value.length>100000)throw Error('INVALID_EDIT')
                     const field=result.rows[m.row][m.field]
                     field.value=m.value
-                    delete field.asset;delete field.mediaError;delete field.mediaType;delete field.mediaBytes;field.status='edited'
+                    delete field.asset;delete field.mediaError;delete field.mediaType;delete field.mediaBytes;delete field.mediaMethod;field.status='edited'
                 }else if(m.operation==='deleteRows'){
                     if(!Array.isArray(m.indices)||!m.indices.length||m.indices.length>10000||m.indices.some(i=>!Number.isSafeInteger(i)||i<0||i>=result.rows.length))throw Error('INVALID_ROWS')
                     const indices=new Set(m.indices)

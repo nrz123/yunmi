@@ -187,7 +187,7 @@ async function main(){
     const adapter=new ChromeAdapter(),controller=new AbortController()
     process.once('SIGINT',()=>controller.abort())
     try{
-        await adapter.start({headless:process.env.YUNMI_HEADLESS==='1',channel:process.env.YUNMI_CHANNEL??'chrome',proxy:task.proxy})
+        await adapter.start({headless:process.env.YUNMI_HEADLESS==='1',channel:process.env.YUNMI_CHANNEL??'chrome',proxy:task.proxy,mseOrigin:task.mseOrigin})
         console.log(JSON.stringify(await run(task.steps,adapter,'',[],{signal:controller.signal}),null,2))
     }finally{await adapter.close()}
 }

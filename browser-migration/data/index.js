@@ -84,7 +84,7 @@ function render(){
   for(const col of state.cols){
    const f=fieldIndex(row,col),value=cell(row,col),cellTd=el('td')
    const text=el('div',value||'');text.className='cell';text.title=value.slice(0,1000);cellTd.append(text)
-   if(f>=0&&row[f].asset){cellTd.append(el('small','已保存媒体'+(row[f].mediaBytes?' · '+Math.round(row[f].mediaBytes/1024)+' KB':'')))}
+   if(f>=0&&row[f].asset){cellTd.append(el('small','已保存媒体'+(row[f].mediaMethod==='mse'?' · MSE 合并':'')+(row[f].mediaBytes?' · '+Math.round(row[f].mediaBytes/1024)+' KB':'')))}
    if(f>=0&&row[f].mediaError){const error=el('small','视频采集失败：'+row[f].mediaError);error.className='error';cellTd.append(error)}
    if(f>=0){const edit=button('编辑',()=>openEdit(index,f,col.label));edit.className='cell-edit';edit.setAttribute('aria-label','编辑第 '+(index+1)+' 行 '+col.label);cellTd.append(edit)}
    tr.append(cellTd)

@@ -1,5 +1,6 @@
 const {chromium} = require('playwright')
 const path = require('node:path')
+const {normalizeCaptureOrigin,installMseCapture,collectMse}=require('./mse-capture.cjs')
 function normalizeUrl(value){
     let text=String(value||'').trim()
     if(!text||(/^[a-z][a-z0-9+.-]*:\/\//i.test(text)&&!/^https?:\/\//i.test(text)))throw Error('INVALID_URL')
@@ -9,7 +10,8 @@ function normalizeUrl(value){
     return url.href
 }
 class ChromeAdapter {
-    async start({headless=false,channel='chrome',proxy}={}) {
+    async start({headless=false,channel='chrome',proxy,mseOrigin}={}) {
+        this.mseOrigin=normalizeCaptureOrigin(mseOrigin)
         const launch={headless}
         if(channel)launch.channel=channel
         if(proxy){
@@ -24,6 +26,7 @@ class ChromeAdapter {
         try {
             this.context=await this.browser.newContext({acceptDownloads:true})
             await this.context.addInitScript({path:path.join(__dirname,'extension/dom-core.js')})
+            if(this.mseOrigin)await this.context.addInitScript(installMseCapture,{origin:this.mseOrigin})
             this.page=await this.context.newPage()
             this.page.setDefaultTimeout(15000)
         }catch(e){await this.browser.close();throw e}
@@ -138,8 +141,9 @@ class ChromeAdapter {
         const max=100*1024*1024,blobMax=20*1024*1024
         let body,type
         if(url.protocol==='blob:'){
-            // Only ordinary Blob/File URLs accessible through the document's
-            // normal fetch API. Never intercept MediaSource or encrypted streams.
+            const captured=await collectMse(this,url.href)
+            if(captured)return captured
+            // Ordinary document-accessible Blob/File download fallback.
             const data=await this.page.evaluate(async({url,limit})=>{
                 let res
                 try{res=await fetch(url)}catch{throw Error('BLOB_NOT_DOWNLOADABLE')}
