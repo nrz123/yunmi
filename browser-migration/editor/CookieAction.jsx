@@ -215,7 +215,7 @@ class CookieAction extends React.Component {
                             <Button icon={<PlusOutlined style={{
                                 fontSize: '24px',
                             }} />} onClick={() => {
-                                this.props.s.List.push([])
+                                this.props.cookie()
                                 this.setState({})
                             }} style={{
                                 width: '100%',

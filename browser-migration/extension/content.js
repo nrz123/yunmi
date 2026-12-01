@@ -15,6 +15,7 @@
     case 'YUNMI_EDIT':value=picker.edit(m.list,m.xpath);if(!value)throw Error('元素不存在');break
     case 'YUNMI_OPERATE':value=picker.operate(m.xpath,m.events);if(!value)throw Error('元素不存在');break
     case 'YUNMI_SCROLL':window.scrollBy(0,document.documentElement.clientHeight);break
+    case 'YUNMI_BACK':window.history.back();break
     case 'YUNMI_FILL':{
       value=picker.fill(m.xpath,m.value,Boolean(m.enter));break
     }
