@@ -101,7 +101,7 @@ class ChromeAdapter {
             if(!url&&!c.domain)throw new Error('COOKIE_DOMAIN_REQUIRED')
             const cookie={name:String(c.name),value:String(c.value??''),secure:Boolean(c.secure),httpOnly:Boolean(c.httpOnly),path:c.path||'/'}
             if(c.domain&&!c.hostOnly)cookie.domain=c.domain
-            else if(url)cookie.url=url.origin
+            else if(url)cookie.domain=url.hostname
             else cookie.domain=c.domain.replace(/^\./,'')
             const sameSite={strict:'Strict',lax:'Lax',no_restriction:'None',unspecified:undefined}[String(c.sameSite||'').toLowerCase()]
             if(sameSite)cookie.sameSite=sameSite

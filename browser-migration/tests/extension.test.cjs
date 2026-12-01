@@ -17,8 +17,6 @@ test('installed Chromium extension native messaging round trip',{skip:process.pl
         const config=path.join(root,'config')
         const data=path.join(root,'data')
         await fs.mkdir(data,{recursive:true})
-        const dir=path.join(config,'chromium','NativeMessagingHosts')
-        await fs.mkdir(dir,{recursive:true})
         const launch=()=>chromium.launchPersistentContext(path.join(root,'profile'),{
             channel:'chromium',headless:true,
             args:['--disable-extensions-except='+extension,'--load-extension='+extension],
@@ -33,8 +31,9 @@ test('installed Chromium extension native messaging round trip',{skip:process.pl
         await fs.writeFile(path.join(data,'origin.json'),JSON.stringify({origin}))
         const manifest={name:'com.yunmi.collector',description:'Integration fixture',path:launcher,type:'stdio',allowed_origins:[origin]}
         // Chromium installations look under XDG_CONFIG_HOME or HOME/.config.
-        const homes=[config,path.join(root,'.config')]
-        for(const target of homes.flatMap(home=>['chromium','google-chrome','google-chrome-for-testing','google-chrome-unstable'].map(name=>path.join(home,name,'NativeMessagingHosts')))){
+        const homes=[config,path.join(root,'.config'),path.join(os.homedir(),'.config')]
+        const targets=homes.flatMap(home=>['chromium','google-chrome','google-chrome-for-testing','google-chrome-unstable'].map(name=>path.join(home,name,'NativeMessagingHosts')))
+        for(const target of targets){
             await fs.mkdir(target,{recursive:true})
             await fs.writeFile(path.join(target,'com.yunmi.collector.json'),JSON.stringify(manifest))
         }

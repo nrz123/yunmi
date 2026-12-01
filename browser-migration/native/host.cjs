@@ -145,7 +145,7 @@ function send(data){
 async function main(){
     await fs.mkdir(root,{recursive:true,mode:0o700})
     const config=JSON.parse(await fs.readFile(path.join(root,'origin.json'),'utf8'))
-    if(!/^chrome-extension:\/\/[a-p]{32}\/$/.test(config.origin)||process.argv[2]!==config.origin)throw new Error('ORIGIN_NOT_ALLOWED')
+    if(!/^chrome-extension:\/\/[a-p]{32}\/$/.test(config.origin)||process.argv[2]!==config.origin){await send({ok:false,error:'ORIGIN_NOT_ALLOWED'});return}
     const message=await readMessage()
     const controller=new AbortController()
     process.stdin.once('end',()=>controller.abort())
