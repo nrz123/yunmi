@@ -1,7 +1,7 @@
 {
   "name": "yunmi-browser-migration",
   "private": true,
-  "version": "0.3.17",
+  "version": "0.3.18",
   "scripts": {
     "test": "node --test tests/*.test.cjs",
     "register-native": "node native/register.cjs",
@@ -14,7 +14,8 @@
     "antd": "5.13.2",
     "@ant-design/icons": "5.2.6",
     "exceljs": "4.4.0",
-    "@ffmpeg-installer/ffmpeg": "1.1.0"
+    "@ffmpeg-installer/ffmpeg": "1.1.0",
+    "tldts": "7.6.4"
   },
   "devDependencies": {
     "esbuild": "0.25.12"

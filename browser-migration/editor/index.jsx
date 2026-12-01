@@ -18,6 +18,7 @@ import {labels,groups,key,newNode,find,add,remove,move,relocate,wrap,ancestors,o
 import {native,pageCommand,download,downloadBlob,chooseFile} from './bridge.js'
 import TaskManager from './TaskManager.jsx'
 import pickerSession from '../extension/picker-session.js'
+import {sessionOrigins} from './session-permissions.cjs'
 const panels={NavigateAction,CookieAction,ClickAction,EnterTextAction,ExtractDataAction,LoopAction,BranchAction,WaitAction,EditAction,PageAction,QuitAction}
 function App({initialTabId}){
  const [tabId,setTabId]=useState(initialTabId),[targets,setTargets]=useState([]),[manageTasks,setManageTasks]=useState(false)
@@ -118,8 +119,9 @@ function App({initialTabId}){
   if(!node||node.nodeName!=='CookieAction'||!tabId||!targetUrl.current)throw Error('请先绑定普通 HTTP(S) 网页')
   const target=node,epoch=pageEpoch.current,current=new URL(targetUrl.current)
   if(!['http:','https:'].includes(current.protocol))throw Error('请先绑定普通 HTTP(S) 网页')
-  const granted=await chrome.permissions.request({origins:[current.protocol+'//'+current.hostname+'/*']})
-  if(!granted)throw Error('未授权当前网站，无法添加会话')
+  const origins=sessionOrigins(current.href)
+  const granted=await chrome.permissions.request({origins})
+  if(!granted)throw Error('未授权当前网站及其必要父域名，无法添加会话')
   const check=async()=>{
    const tab=await chrome.tabs.get(tabId)
    if(epoch!==pageEpoch.current||tab.url!==current.href)throw Error('网页已切换，请重新点击加号')
@@ -130,7 +132,7 @@ function App({initialTabId}){
   if(!store)throw Error('无法识别当前网页的 Cookie 存储')
   const rows=await chrome.cookies.getAll({url:current.href,storeId:store.id})
   await check()
-  if(!rows.length){setNotice('当前网页没有可读取的 Cookie（'+current.origin+current.pathname+'）。若无需登录，可添加空会话；若已登录，请检查目标网页及网站 Cookie。');return}
+  if(!rows.length){setNotice('当前网页没有可读取的 Cookie（'+current.origin+current.pathname+'）。已检查授权域名及当前 Cookie 存储。若无需登录，可添加空会话；若已登录，请检查 F12 的 Cookies 列表。');return}
   // Keep the original per-cookie scope and attributes; do not broaden the
   // cookie domain/path or read cookies belonging to other pages or profiles.
   const cookies=rows.map(c=>({...c,url:current.origin+c.path}))

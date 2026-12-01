@@ -11,7 +11,7 @@ test('React workflow editor renders all 11 original property panels and supports
   const manifestPath=path.join(extension,'manifest.json'),manifest=JSON.parse(await fs.readFile(manifestPath,'utf8'))
   assert.ok(manifest.permissions.includes('tabs'),'the picker must be able to read the active tab URL')
   assert.equal(manifest.side_panel.default_path,'editor.html')
-  manifest.host_permissions=['http://127.0.0.1/*'];await fs.writeFile(manifestPath,JSON.stringify(manifest)) // fixture-only permission
+  manifest.host_permissions=['http://127.0.0.1/*','https://www.yunmi.test/*','http://www.yunmi.test/*','https://yunmi.test/*','http://yunmi.test/*'];await fs.writeFile(manifestPath,JSON.stringify(manifest)) // fixture-only permission
   ctx=await chromium.launchPersistentContext(root,{channel:'chromium',headless:true,args:['--disable-extensions-except='+extension,'--load-extension='+extension]})
   const worker=ctx.serviceWorkers()[0]||await ctx.waitForEvent('serviceworker',{timeout:15000})
   const tab=await ctx.newPage();await tab.goto('http://127.0.0.1:'+server.address().port)
@@ -143,6 +143,23 @@ test('React workflow editor renders all 11 original property panels and supports
   await p.waitForFunction(()=>document.querySelector('[role=status]')?.textContent==='已添加空会话（第 3 组）')
   assert.equal(await p.locator('.properties .ant-table-wrapper').count(),3)
   assert.equal(await p.locator('.CookieActionRow').count(),2)
+  // Synthetic HTTPS page with first-party cookies scoped to the parent
+  // domain, and cookies that must not match the current page URL.
+  await ctx.route('https://www.yunmi.test/**',r=>r.fulfill({contentType:'text/html',body:'<h1>cookie fixture</h1>'}))
+  await tab.goto('https://www.yunmi.test/video/demo')
+  await p.waitForFunction(()=>document.querySelector('[aria-label="网页地址"]')?.value==='https://www.yunmi.test/video/demo')
+  await ctx.addCookies([
+   {name:'fixture_parent_secure',value:'synthetic-a',domain:'.yunmi.test',path:'/',secure:true,httpOnly:true},
+   {name:'fixture_parent_plain',value:'synthetic-b',domain:'.yunmi.test',path:'/',secure:false},
+   {name:'fixture_host_only',value:'synthetic-c',url:'https://www.yunmi.test/',secure:true},
+   {name:'fixture_other_path',value:'synthetic-d',domain:'.yunmi.test',path:'/unrelated',secure:true},
+   {name:'fixture_sibling',value:'synthetic-e',url:'https://other.yunmi.test/',secure:true}
+  ])
+  await p.getByRole('button',{name:'添加当前网页会话',exact:true}).click()
+  await p.waitForFunction(()=>document.querySelector('[role=status]')?.textContent==='已添加当前网页会话：3 个 Cookie（第 4 组）')
+  const scoped=await p.locator('.properties .ant-table-wrapper').last().locator('.CookieActionRow input').evaluateAll(nodes=>nodes.map(n=>n.value))
+  for(const name of ['fixture_parent_secure','fixture_parent_plain','fixture_host_only'])assert.ok(scoped.includes(name))
+  for(const name of ['fixture_other_path','fixture_sibling'])assert.ok(!scoped.includes(name))
   // Explicit wrap mode is also available for other container nodes.
   const cookieKey=await p.locator('.canvas .step.selected').getAttribute('data-node-key')
   await p.getByLabel('插入位置').selectOption('wrap')

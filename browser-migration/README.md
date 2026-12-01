@@ -80,3 +80,6 @@ In the Session List node, click the bottom plus button 添加当前网页会话 
 
 ## Empty session and diagnostic (0.3.17)
 A zero-cookie query shows the bound page origin and path (not query parameters or cookie values). The explicit 添加空会话（无需 Cookie） button adds an empty group, restoring anonymous workflow execution without broadening the cookie query or accessing other sites. Existing groups are unchanged.
+
+## Parent-domain Cookie permissions (0.3.18)
+The current-page session button requests exact host permissions for the current host and its ancestors only up to the registrable domain, using the public suffix list (including private suffixes). For HTTPS it requests the corresponding HTTP host permissions too, because Chromium may check non-Secure cookies against HTTP. Cookie reads remain limited to the currently bound URL and its cookie store, with no sibling-site or other-path enumeration. No Cookie values are logged or transmitted. The test uses synthetic cookies and pregranted fixture permissions; real interactive permission dialogs and a user's live Bilibili session are not exercised.
