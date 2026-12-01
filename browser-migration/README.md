@@ -83,3 +83,6 @@ A zero-cookie query shows the bound page origin and path (not query parameters o
 
 ## Parent-domain Cookie permissions (0.3.18)
 The current-page session button requests exact host permissions for the current host and its ancestors only up to the registrable domain, using the public suffix list (including private suffixes). For HTTPS it requests the corresponding HTTP host permissions too, because Chromium may check non-Secure cookies against HTTP. Cookie reads remain limited to the currently bound URL and its cookie store, with no sibling-site or other-path enumeration. No Cookie values are logged or transmitted. The test uses synthetic cookies and pregranted fixture permissions; real interactive permission dialogs and a user's live Bilibili session are not exercised.
+
+## Empty Cookie diagnostics (0.3.19)
+The editor displays its compiled version and extension manifest version separately. If a current-page session read is empty, the user-initiated diagnostics show exact granted host permissions, document-visible cookie count, and the bound top-level partition's count if the browser supports it. No names, values, query parameters, or other partition contents are included in diagnostics. Partitioned cookies are not copied into unpartitioned sessions. This is diagnostic work, not a confirmed fix for any specific live site.
