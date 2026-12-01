@@ -24,7 +24,7 @@ function native(message){
         let settled=false
         const finish=(error,result)=>{
             if(settled)return
-            settled=true;clearTimeout(timer);port.disconnect()
+            settled=true;clearTimeout(timer);try{port.disconnect()}catch{}
             error?reject(error):resolve(result)
         }
         const timer=setTimeout(()=>finish(new Error('本地服务响应超时')),120000)
