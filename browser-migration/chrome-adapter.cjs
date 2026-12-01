@@ -65,8 +65,16 @@ class ChromeAdapter {
         await locator.waitFor({state:'visible',timeout:15000})
         const ms=Math.min(30000,Math.max(0,Number(waitSeconds)*1000))
         const nav=ms?page.waitForNavigation({waitUntil:'domcontentloaded',timeout:ms}).then(()=>true).catch(e=>{if(e.name==='TimeoutError'||/interrupted|closed|detached/i.test(e.message))return false;throw e}):Promise.resolve(false)
+        const popup=ms?page.context().waitForEvent('page',{timeout:ms}).catch(e=>{if(e.name==='TimeoutError')return null;throw e}):Promise.resolve(null)
         await locator.click({button,timeout:15000})
-        const navigated=await nav
+        const [navigated,newPage]=await Promise.all([nav,popup])
+        if(newPage){
+            this.page=newPage
+            newPage.setDefaultTimeout(15000)
+            await newPage.waitForLoadState('domcontentloaded',{timeout:30000}).catch(e=>{if(e.name!=='TimeoutError')throw e})
+            await this.waitForStable(1)
+            return true
+        }
         if(navigated)await this.waitForStable(1)
         return navigated
     }
