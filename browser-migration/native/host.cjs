@@ -17,7 +17,7 @@ async function write(id,suffix,data){
 }
 function validateUrl(value){
     let text=String(value||'').trim()
-    if(!/^https?:\\/\\//i.test(text))text='https://'+text
+    if(!text.startsWith('http://')&&!text.startsWith('https://'))text='https://'+text
     const url=new URL(text)
     if(!['http:','https:'].includes(url.protocol)||url.username||url.password)throw new Error('INVALID_URL')
     return url.href
@@ -37,7 +37,7 @@ async function storeAssets(rows,taskId){
         await fs.mkdir(dir,{recursive:true,mode:0o700})
         const name=hash+'.'+ext
         await fs.writeFile(path.join(dir,name),data,{flag:'wx'}).catch(e=>{if(e.code!=='EEXIST')throw e})
-        field.value=path.join('downloads',taskId,name).split(path.sep).join('/')
+        field.value=path.relative(os.homedir(),path.join(dir,name)).split(path.sep).join('/')
         field.asset=true;count++
     }
     return count
