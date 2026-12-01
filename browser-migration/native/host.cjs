@@ -87,13 +87,15 @@ async function dispatch(m,{signal,onProgress,abort}={}){
             const adapter=new ChromeAdapter()
             const controller=signal?null:new AbortController()
             const runSignal=signal||controller.signal
-            const timeout=setTimeout(()=>{abort?.('TASK_TIMEOUT');adapter.close().catch(()=>{})},15*60*1000)
+            const timeout=setTimeout(()=>abort?.('TASK_TIMEOUT'),15*60*1000)
             try{
                 const downloadDir=path.join(os.homedir(),'Downloads','Yunmi',saved.id)
                 await adapter.start({headless:Boolean(task.headless)||process.env.CI==='true',channel:process.env.YUNMI_NATIVE_CHANNEL??'chrome',proxy:task.proxy})
                 adapter.assetDir=downloadDir
                 adapter.assetPrefix=path.relative(os.homedir(),downloadDir).split(path.sep).join('/')
                 if(runSignal.aborted)throw new Error('TASK_CANCELLED')
+                const closeOnAbort=()=>adapter.close().catch(()=>{})
+                runSignal.addEventListener('abort',closeOnAbort,{once:true})
                 const rows=await run(task.steps,adapter,'',[],{signal:runSignal,maxIterations:10000,checkData:async()=>false,onProgress})
                 if(runSignal.aborted)throw new Error('TASK_CANCELLED')
                 const assetCount=await storeAssets(rows,saved.id)
