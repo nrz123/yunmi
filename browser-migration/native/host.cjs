@@ -17,7 +17,7 @@ async function write(id,suffix,data){
 }
 function validateUrl(value){
     let text=String(value||'').trim()
-    if(!text.startsWith('http://')&&!text.startsWith('https://'))text='https://'+text
+    const lower=text.toLowerCase();if(!lower.startsWith('http://')&&!lower.startsWith('https://'))text='https://'+text
     const url=new URL(text)
     if(!['http:','https:'].includes(url.protocol)||url.username||url.password)throw new Error('INVALID_URL')
     return url.href
