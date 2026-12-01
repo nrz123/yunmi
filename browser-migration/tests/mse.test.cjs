@@ -19,7 +19,7 @@ test('authorized clear MSE: append muxed video/audio and remux local output',{ti
   server=http.createServer((req,res)=>{
    if(req.url==='/media'){res.setHeader('content-type','video/webm');res.end(media);return}
    res.setHeader('content-type','text/html')
-   res.end('<video id="media" muted></video><script>window.ready=false;window.problem="";const mediaSource=new MediaSource();const player=document.querySelector("video");player.src=URL.createObjectURL(mediaSource);mediaSource.addEventListener("sourceopen",async()=>{try{const sb=mediaSource.addSourceBuffer(\\'video/webm; codecs="vp8,opus"\\');const bytes=await(await fetch("/media")).arrayBuffer();await new Promise((resolve,reject)=>{sb.addEventListener("updateend",resolve,{once:true});sb.addEventListener("error",reject,{once:true});sb.appendBuffer(bytes)});mediaSource.endOfStream();window.ready=true}catch(e){window.problem=String(e)}})</script>')
+   res.end('<video id="media" muted></video><script>window.ready=false;window.problem="";const mediaSource=new MediaSource();const player=document.querySelector("video");player.src=URL.createObjectURL(mediaSource);mediaSource.addEventListener("sourceopen",async()=>{try{const sb=mediaSource.addSourceBuffer("video/webm; codecs="+String.fromCharCode(34)+"vp8,opus"+String.fromCharCode(34));const bytes=await(await fetch("/media")).arrayBuffer();await new Promise((resolve,reject)=>{sb.addEventListener("updateend",resolve,{once:true});sb.addEventListener("error",reject,{once:true});sb.appendBuffer(bytes)});mediaSource.endOfStream();window.ready=true}catch(e){window.problem=String(e)}})</script>')
   })
   await new Promise(r=>server.listen(0,'127.0.0.1',r))
   const origin='http://127.0.0.1:'+server.address().port
