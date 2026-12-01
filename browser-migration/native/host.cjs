@@ -19,7 +19,7 @@ async function write(id,suffix,data){
 }
 const summary=rows=>({count:rows.length,preview:rows.slice(0,10).map(row=>row.slice(0,32).map(field=>({name:field.name||field.key,value:String(field.value??'').slice(0,200)})))})
 async function storeAssets(rows,taskId){
-    const dir=path.join(root,'downloads',taskId)
+    const dir=path.join(os.homedir(),'Downloads','Yunmi',taskId)
     let count=0
     for(const row of rows)for(const field of row){
         if(field.asset)count++
@@ -91,22 +91,23 @@ async function dispatch(m,{signal,onProgress,abort}={}){
             const runSignal=signal||controller.signal
             const timeout=setTimeout(()=>{abort?.('TASK_TIMEOUT');adapter.close().catch(()=>{})},15*60*1000)
             try{
-                await adapter.start({headless:true,channel:process.env.YUNMI_NATIVE_CHANNEL??'chrome',proxy:task.proxy})
-                adapter.assetDir=path.join(root,'downloads',saved.id)
-                adapter.assetPrefix=path.join('downloads',saved.id).split(path.sep).join('/')
+                const downloadDir=path.join(os.homedir(),'Downloads','Yunmi',saved.id)
+                await adapter.start({headless:Boolean(task.headless)||process.env.CI==='true',channel:process.env.YUNMI_NATIVE_CHANNEL??'chrome',proxy:task.proxy})
+                adapter.assetDir=downloadDir
+                adapter.assetPrefix=path.relative(os.homedir(),downloadDir).split(path.sep).join('/')
                 if(runSignal.aborted)throw new Error('TASK_CANCELLED')
                 const rows=await run(task.steps,adapter,'',[],{signal:runSignal,maxIterations:10000,checkData:async()=>false,onProgress})
                 if(runSignal.aborted)throw new Error('TASK_CANCELLED')
                 const assetCount=await storeAssets(rows,saved.id)
                 if(Buffer.byteLength(JSON.stringify(rows))>20*1024*1024)throw new Error('RESULT_TOO_LARGE')
-                const result={id:randomUUID(),taskId:saved.id,createdAt:new Date().toISOString(),rows,assetCount}
+                const result={id:randomUUID(),taskId:saved.id,createdAt:new Date().toISOString(),rows,assetCount,downloadDir}
                 await write(result.id,'-result',result)
-                return {resultId:result.id,assetCount,...summary(rows)}
+                return {resultId:result.id,assetCount,downloadDir,...summary(rows)}
             }finally{clearTimeout(timeout);await adapter.close().catch(()=>{})}
         }
         case 'result':{
             const result=await read(m.id,'-result')
-            return {resultId:result.id,assetCount:result.assetCount||0,...summary(result.rows)}
+            return {resultId:result.id,assetCount:result.assetCount||0,downloadDir:result.downloadDir||'',...summary(result.rows)}
         }
         case 'resultPage':{
             const result=await read(m.id,'-result')

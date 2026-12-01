@@ -1,6 +1,6 @@
 # Yunmi browser migration — functional port
 
-This branch replaces Electron's embedded WebContentsView and IPC bridge with a Chrome extension UI plus a local Native Messaging runner. The original Electron application and its `src/browser.js` task JSON remain unchanged on the main branch. The extension is not an iframe browser: it controls the user's real Chrome tab for element selection/preview and launches a separate, isolated Chrome context for task execution.
+This branch replaces Electron's embedded WebContentsView and IPC bridge with a Chrome extension UI plus a local Native Messaging runner. The original Electron application and its `src/browser.js` task JSON remain unchanged on the main branch. The extension is not an iframe browser: it controls the user's real Chrome tab for element selection/preview and launches a separate, isolated Chrome context for task execution (visible by default; optional headless mode).
 
 ## Build and install
 
@@ -30,8 +30,8 @@ Restart Chrome if it was already open. The native host only accepts the register
 - Node preview for navigation, click, text, edit, page actions, cookie actions, loop and extraction sample data. Optional compatibility setting restores automatic preview when selecting a node; it is off by default because some previews perform page actions.
 - Cookie groups: explicitly import current-tab cookies after user action, edit, import/export JSON, apply to the current tab for preview, or apply to the isolated task context when running.
 - Task runner: navigation, nested pages, popup navigation, cookies, text input/Enter, click/right-click, DOM edit, scrolling/back/reload, branch/else, XPath loops, wait loops, extraction, regex transforms, append/replace rows, recursion via `out` and `MaxRec`, QuitAction Continue/Break/End, progress, cancellation, and result paging.
-- Per-task HTTP/HTTPS/SOCKS5 proxy for the isolated run only. The current Chrome profile's proxy is not modified.
-- IMG canvas extraction is persisted as local files. Direct HTTP(S) video/audio URLs are downloaded when the server returns a video/audio content type; file size is capped at 100 MB. The result JSON references files under `downloads/<task-id>/`.
+- Per-task HTTP/HTTPS/SOCKS5 proxy for the isolated run only; execution opens a visible standard Chrome window by default, with a headless option. The current Chrome profile's proxy is not modified.
+- IMG canvas extraction is persisted as local files. Direct HTTP(S) video/audio URLs are downloaded when the server returns a video/audio content type; file size is capped at 100 MB. The result JSON references files under the user's `Downloads/Yunmi/<task-id>/` folder.
 
 ## Compatibility boundaries
 
