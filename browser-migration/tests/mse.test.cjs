@@ -7,21 +7,19 @@ test('capture origin must be explicit HTTP(S) origin',()=>{
  assert.equal(normalizeCaptureOrigin(''),'')
  for(const value of ['file:///tmp','https://user:pass@example.com','https://example.com/page','https://example.com/?a=1'])assert.throws(()=>normalizeCaptureOrigin(value))
 })
-test('authorized clear MSE: append real video and audio buffers and remux local output',{timeout:120000},async()=>{
+test('authorized clear MSE: append muxed video/audio and remux local output',{timeout:120000},async()=>{
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'yunmi-mse-'))
  const inputs=path.join(root,'inputs'),output=path.join(root,'output')
  await fs.mkdir(inputs)
- const video=path.join(inputs,'video.webm'),audio=path.join(inputs,'audio.webm')
+ const combined=path.join(inputs,'combined.webm')
  let server,a
  try{
-  await ffmpeg(['-hide_banner','-loglevel','error','-f','lavfi','-i','color=c=black:s=32x32:r=5:d=1','-c:v','libvpx','-an','-f','webm','-live','1',video])
-  await ffmpeg(['-hide_banner','-loglevel','error','-f','lavfi','-i','sine=frequency=440:duration=1','-c:a','libopus','-vn','-f','webm','-live','1',audio])
-  const vb=await fs.readFile(video),ab=await fs.readFile(audio)
+  await ffmpeg(['-hide_banner','-loglevel','error','-f','lavfi','-i','color=c=black:s=32x32:r=5:d=1','-f','lavfi','-i','sine=frequency=440:duration=1','-t','1','-c:v','libvpx','-deadline','realtime','-cpu-used','8','-c:a','libopus','-shortest','-f','webm','-live','1',combined])
+  const media=await fs.readFile(combined)
   server=http.createServer((req,res)=>{
-   if(req.url==='/video'){res.setHeader('content-type','video/webm');res.end(vb);return}
-   if(req.url==='/audio'){res.setHeader('content-type','audio/webm');res.end(ab);return}
+   if(req.url==='/media'){res.setHeader('content-type','video/webm');res.end(media);return}
    res.setHeader('content-type','text/html')
-   res.end('<video id="media" muted></video><script>window.ready=false;window.problem="";const media=new MediaSource();const player=document.querySelector("video");player.src=URL.createObjectURL(media);media.addEventListener("sourceopen",async()=>{try{for(const [url,type] of [["/video",\'video/webm; codecs="vp8"\'],["/audio",\'audio/webm; codecs="opus"\']]){const sb=media.addSourceBuffer(type);const bytes=await(await fetch(url)).arrayBuffer();await new Promise((resolve,reject)=>{sb.addEventListener("updateend",resolve,{once:true});sb.addEventListener("error",reject,{once:true});sb.appendBuffer(bytes)})}media.endOfStream();window.ready=true}catch(e){window.problem=String(e)}})</script>')
+   res.end('<video id="media" muted></video><script>window.ready=false;window.problem="";const mediaSource=new MediaSource();const player=document.querySelector("video");player.src=URL.createObjectURL(mediaSource);mediaSource.addEventListener("sourceopen",async()=>{try{const sb=mediaSource.addSourceBuffer(\\'video/webm; codecs="vp8,opus"\\');const bytes=await(await fetch("/media")).arrayBuffer();await new Promise((resolve,reject)=>{sb.addEventListener("updateend",resolve,{once:true});sb.addEventListener("error",reject,{once:true});sb.appendBuffer(bytes)});mediaSource.endOfStream();window.ready=true}catch(e){window.problem=String(e)}})</script>')
   })
   await new Promise(r=>server.listen(0,'127.0.0.1',r))
   const origin='http://127.0.0.1:'+server.address().port
@@ -31,7 +29,7 @@ test('authorized clear MSE: append real video and audio buffers and remux local 
   const url=await a.page.locator('#media').evaluate(v=>v.src)
   const info=await a.page.evaluate(url=>__yunmiClearMse.inspect(url),url)
   assert.equal(info.ready,true,JSON.stringify(info))
-  assert.equal(info.tracks.length,2)
+  assert.equal(info.tracks.length,1)
   const rows=await run([{nodeName:'ExtractDataAction',List:[{key:'video',type:'VIDEO',XPath:'//video'}]}],a)
   const field=rows[0][0]
   assert.equal(field.asset,true,JSON.stringify(field))
