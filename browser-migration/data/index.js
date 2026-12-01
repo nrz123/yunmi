@@ -12,6 +12,7 @@ function button(text,fn){const b=el('button',text);b.type='button';b.onclick=fn;
 function filtered(){return filterRows(state.result?.rows||[],state.cols,$('search').value,$('field').value)}
 function updateButtons(){
  const has=!!state.result
+ for(const input of document.querySelectorAll('#tbody input,#tbody button,#editSave'))input.disabled=state.busy
  for(const id of ['refresh','csv','xlsx','json','delete','prev','next','selectPage','search','field','scope'])$(id).disabled=state.busy||!has
  $('delete').disabled=state.busy||!state.selected.size
  $('historyPrev').disabled=state.busy||state.historyOffset===0
@@ -33,13 +34,15 @@ async function history(){
 }
 async function load(id){
  status('正在读取完整采集结果…')
- const chunks=[];let offset=0
+ const chunks=[];let offset=0,revision=null,total=null
  while(true){
-  const p=await native({type:'resultChunk',id,offset,chunkSize:180*1024})
+  const p=await native({type:'resultChunk',id,offset,chunkSize:180*1024,...(revision?{revision}:{})})
+  if(revision&&p.revision!==revision||total!==null&&p.totalBytes!==total)throw Error('RESULT_CHANGED')
+  revision=p.revision;total=p.totalBytes
   const bytes=Uint8Array.from(atob(p.chunk),c=>c.charCodeAt(0))
   if(p.offset!==offset||p.nextOffset!==offset+bytes.length||p.totalBytes>22*1024*1024||(!p.done&&!bytes.length))throw Error('结果文件读取异常')
   chunks.push(bytes);offset=p.nextOffset
-  if(p.done)break
+  if(p.done){if(offset!==total)throw Error('结果文件读取异常');break}
  }
  const raw=await new Blob(chunks).arrayBuffer()
  const r=JSON.parse(new TextDecoder().decode(raw))
@@ -110,7 +113,7 @@ $('delete').onclick=()=>action(async()=>{const indices=[...state.selected];if(in
 $('editCancel').onclick=()=>$('editDialog').close()
 $('editSave').onclick=()=>action(async()=>{if(!editing)return;await mutate('edit',{...editing,value:$('editValue').value});$('editDialog').close();editing=null})
 $('csv').onclick=()=>action(async()=>{download(new Blob([csv(exportRows(),state.cols)],{type:'text/csv;charset=utf-8'}),filename('csv'));status('已生成 CSV 导出文件')})
-$('json').onclick=()=>action(async()=>{const rows=exportRows();download(new Blob([JSON.stringify({...state.result,rows},null,2)],{type:'application/json'}),filename('json'));status('已生成 JSON 导出文件')})
+$('json').onclick=()=>action(async()=>{const rows=exportRows();download(new Blob([JSON.stringify({...state.result,rows,assetCount:rows.reduce((n,row)=>n+row.filter(f=>f.asset).length,0)},null,2)],{type:'application/json'}),filename('json'));status('已生成 JSON 导出文件')})
 $('xlsx').onclick=()=>action(async()=>{
  const workbook=new ExcelJS.Workbook(),sheet=workbook.addWorksheet('采集数据')
  const data=matrix(exportRows(),state.cols)

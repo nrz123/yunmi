@@ -1,7 +1,8 @@
 const test=require('node:test')
 const assert=require('node:assert/strict')
 const http=require('node:http')
-const {ChromeAdapter}=require('../chrome-adapter.cjs')
+const {ChromeAdapter,normalizeUrl}=require('../chrome-adapter.cjs')
+test('reject invalid navigation scheme',()=>{for(const u of ['', 'file:///tmp/test','ftp://example.com','https://user:pass@example.com'])assert.throws(()=>normalizeUrl(u));assert.equal(normalizeUrl('example.com'),'https://example.com/');assert.equal(normalizeUrl('HTTP://example.com'),'http://example.com/')})
 const {run}=require('../run-task.cjs')
 test('shared DOM and legacy task in real Chromium, including async data and reload',async()=>{
     const server=http.createServer((req,res)=>{
@@ -33,6 +34,9 @@ test('shared DOM and legacy task in real Chromium, including async data and relo
         })
         assert.equal(selection.absXPaths.length,1)
         assert.equal(await adapter.page.evaluate(xpath=>YunmiDOM.create().getNodes(xpath)[0].textContent,selection.absXPaths[0]),'Alpha')
+        await adapter.page.evaluate(()=>setTimeout(()=>{const h=document.createElement('h3');h.textContent='late field';document.body.append(h)},500))
+        const delayed=await adapter.extract([{type:'Text',XPath:'//h2'},{type:'Text',XPath:'//h3'}])
+        assert.deepEqual(delayed.map(f=>f.value),['Alpha','late field'])
         await adapter.reload()
         await adapter.waitForElement('(//article)[1]')
         const data=await run([{nodeName:'NavigateAction',List:[{value:url}],steps:[{nodeName:'LoopAction',List:[{value:'//article'}],steps:[{nodeName:'ExtractDataAction',List:[{key:'letter',type:'Text',XPath:'/h2'}]}]}]}],adapter)

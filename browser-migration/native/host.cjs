@@ -17,12 +17,28 @@ async function write(id,suffix,data){
 }
 function validateUrl(value){
     let text=String(value||'').trim()
-    const lower=text.toLowerCase();if(!lower.startsWith('http://')&&!lower.startsWith('https://'))text='https://'+text
+    const lower=text.toLowerCase();if(!text||(/^[a-z][a-z0-9+.-]*:\/\//i.test(text)&&!/^https?:\/\//i.test(text)))throw Error('INVALID_URL');if(!lower.startsWith('http://')&&!lower.startsWith('https://'))text='https://'+text
     const url=new URL(text)
     if(!['http:','https:'].includes(url.protocol)||url.username||url.password)throw new Error('INVALID_URL')
     return url.href
 }
-const summary=rows=>({count:rows.length,preview:rows.slice(0,10).map(row=>row.slice(0,32).map(field=>({name:field.name||field.key,value:String(field.value??'').slice(0,200)})))})
+const summary=rows=>{
+    let budget=64000
+    const preview=[]
+    for(const row of rows.slice(0,10)){
+        const fields=[]
+        for(const field of row.slice(0,32)){
+            const item={name:String(field.name||field.key||'').slice(0,80),value:String(field.value??'').slice(0,200)}
+            budget-=Buffer.byteLength(JSON.stringify(item))+2
+            if(budget<0)break
+            fields.push(item)
+        }
+        if(!fields.length)break
+        preview.push(fields)
+        if(budget<0)break
+    }
+    return {count:rows.length,preview}
+}
 async function storeAssets(rows,taskId){
     const dir=path.join(os.homedir(),'Downloads','Yunmi',taskId)
     let count=0
@@ -196,14 +212,20 @@ async function dispatch(m,{signal,onProgress,abort}={}){
         }
         case 'resultChunk':{
             const target=filename(m.id,'-result')
-            const stat=await fs.stat(target)
             const offset=Math.max(0,Math.floor(Number(m.offset)||0))
             const size=Math.min(180*1024,Math.max(1024,Math.floor(Number(m.chunkSize)||180*1024)))
             const handle=await fs.open(target,'r')
             try{
+                const stat=await handle.stat({bigint:true})
+                const revision=[stat.ino,stat.size,stat.mtimeNs,stat.ctimeNs].join(':')
+                if(m.revision!=null&&m.revision!==revision)throw Error('RESULT_CHANGED')
+                const totalBytes=Number(stat.size)
+                if(!Number.isSafeInteger(offset)||offset>totalBytes)throw Error('INVALID_OFFSET')
                 const buffer=Buffer.alloc(size)
                 const {bytesRead}=await handle.read(buffer,0,size,offset)
-                return {resultId:m.id,offset,nextOffset:offset+bytesRead,totalBytes:stat.size,done:offset+bytesRead>=stat.size,chunk:buffer.subarray(0,bytesRead).toString('base64')}
+                const after=await handle.stat({bigint:true})
+                if([after.ino,after.size,after.mtimeNs,after.ctimeNs].join(':')!==revision)throw Error('RESULT_CHANGED')
+                return {resultId:m.id,revision,offset,nextOffset:offset+bytesRead,totalBytes,done:offset+bytesRead>=totalBytes,chunk:buffer.subarray(0,bytesRead).toString('base64')}
             }finally{await handle.close()}
         }
         case 'resultPage':{
@@ -231,9 +253,11 @@ function readMessage(){
             }
         }
         const onError=error=>{cleanup();reject(error)}
-        const cleanup=()=>{process.stdin.off('data',onData);process.stdin.off('error',onError)}
+        const onEnd=()=>onError(Error('INCOMPLETE_MESSAGE'))
+        const cleanup=()=>{process.stdin.off('data',onData);process.stdin.off('error',onError);process.stdin.off('end',onEnd)}
         process.stdin.on('data',onData)
         process.stdin.on('error',onError)
+        process.stdin.once('end',onEnd)
         process.stdin.resume()
     })
 }
@@ -247,7 +271,8 @@ async function main(){
     await fs.mkdir(root,{recursive:true,mode:0o700})
     const config=JSON.parse(await fs.readFile(path.join(root,'origin.json'),'utf8'))
     if(!/^chrome-extension:\/\/[a-p]{32}\/$/.test(config.origin)||process.argv[2]!==config.origin){await send({ok:false,error:'ORIGIN_NOT_ALLOWED'});return}
-    const message=await readMessage()
+    let message
+    try{message=await readMessage()}catch(e){await send({ok:false,error:String(e.message||e).slice(0,500)});return}
     const controller=new AbortController()
     process.stdin.once('end',()=>controller.abort())
     process.stdin.once('close',()=>controller.abort())
@@ -255,7 +280,7 @@ async function main(){
         const result=await dispatch(message,{signal:controller.signal,abort:reason=>controller.abort(reason?new Error(reason):undefined),onProgress:progress=>send({ok:true,type:'progress',progress}).catch(()=>{})})
         await send({ok:true,...result})
     }catch(error){
-        if(!controller.signal.aborted||controller.signal.reason?.message==='TASK_TIMEOUT')await send({ok:false,error:String(error.message||controller.signal.reason?.message||error).slice(0,500)}).catch(()=>{})
+        if(!controller.signal.aborted||controller.signal.reason?.message==='TASK_TIMEOUT')await send({ok:false,error:String(controller.signal.reason?.message||error.message||error).slice(0,500)}).catch(()=>{})
     }
 }
 main().then(()=>process.exit(0),error=>{process.stderr.write(String(error.message||error)+'\n');process.exit(1)})

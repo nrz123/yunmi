@@ -2,6 +2,7 @@ const {chromium} = require('playwright')
 const path = require('node:path')
 function normalizeUrl(value){
     let text=String(value||'').trim()
+    if(!text||(/^[a-z][a-z0-9+.-]*:\/\//i.test(text)&&!/^https?:\/\//i.test(text)))throw Error('INVALID_URL')
     if(!/^https?:\/\//i.test(text))text='https://'+text
     const url=new URL(text)
     if(!['http:','https:'].includes(url.protocol)||url.username||url.password)throw new Error('INVALID_URL')
@@ -14,7 +15,8 @@ class ChromeAdapter {
         if(proxy){
             const url=new URL(proxy)
             if(!['http:','https:','socks5:'].includes(url.protocol))throw new Error('UNSUPPORTED_PROXY_PROTOCOL')
-            launch.proxy={server:url.origin}
+            if(!url.hostname||url.pathname!=='/'&&url.pathname!==''||url.search||url.hash)throw Error('INVALID_PROXY')
+            launch.proxy={server:url.protocol+'//'+url.host}
             if(url.username)launch.proxy.username=decodeURIComponent(url.username)
             if(url.password)launch.proxy.password=decodeURIComponent(url.password)
         }
@@ -66,9 +68,11 @@ class ChromeAdapter {
     async click(xpath,{button='left',waitSeconds=3}={}){
         const page=this.page,locator=this.locator(xpath)
         await locator.waitFor({state:'visible',timeout:15000})
-        const ms=Math.min(30000,Math.max(0,Number(waitSeconds)*1000))
+        const seconds=Number(waitSeconds)
+        if(!Number.isFinite(seconds)||seconds<0)throw Error('INVALID_WAIT')
+        const ms=Math.min(30000,seconds*1000)
         const nav=ms?page.waitForNavigation({waitUntil:'commit',timeout:ms}).then(()=>true).catch(e=>{if(e.name==='TimeoutError'||/interrupted|closed|detached/i.test(e.message))return false;throw e}):Promise.resolve(false)
-        const popup=ms?page.context().waitForEvent('page',{timeout:ms}).catch(e=>{if(e.name==='TimeoutError')return null;throw e}):Promise.resolve(null)
+        const popup=ms?page.waitForEvent('popup',{timeout:ms}).catch(e=>{if(e.name==='TimeoutError')return null;throw e}):Promise.resolve(null)
         await locator.click({button,timeout:15000})
         const [navigated,newPage]=await Promise.all([nav,popup])
         if(newPage){
@@ -84,7 +88,7 @@ class ChromeAdapter {
     async press(xpath,key){await this.locator(xpath).press(key,{timeout:15000})}
     async exists(xpath){if(!xpath)return false;return (await this.page.locator('xpath='+xpath).count())>0}
     async edit(list,xpath){
-        if(!(await this.waitForElement(xpath)))return false
+        if(!(await this.waitForElement(xpath)))throw Error('EDIT_TARGET_MISSING')
         const ok=await this.page.evaluate(({list,xpath})=>YunmiDOM.create().edit(list,xpath),{list,xpath})
         if(!ok)throw new Error('EDIT_TARGET_MISSING')
         return true
@@ -147,7 +151,14 @@ class ChromeAdapter {
     }
     async extract(fields,scope=''){
         const selectors=(fields||[]).filter(f=>!['URL','Source','Value','Title','Time'].includes(f.type)).map(f=>scope+(f.XPath||'')).filter(Boolean)
-        if(selectors.length)await this.xpaths(selectors)
+        if(selectors.length){
+            const deadline=Date.now()+(this.dynamicWaitMs??15000)
+            do{
+                const ready=await this.page.evaluate(paths=>paths.every(x=>{try{return document.evaluate(x,document,null,XPathResult.FIRST_ORDERED_NODE_TYPE,null).singleNodeValue!==null}catch{return true}}),selectors)
+                if(ready||Date.now()>=deadline)break
+                await this.page.waitForTimeout(200)
+            }while(!this.page.isClosed())
+        }
         return this.page.evaluate(({fields,scope})=>YunmiDOM.create().extract(fields,scope),{fields,scope})
     }
     async close(){await this.browser?.close()}

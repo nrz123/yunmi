@@ -36,11 +36,11 @@ test('canvas clicks execute selected node immediately, repeated clicks, nested s
    {key:'wait',nodeName:'WaitAction',LoopTime:5,WaitSeconds:0,steps:[{key:'notrun',nodeName:'ClickAction',XPath:'//button[@id="hit"]'}]},
    {key:'missing',nodeName:'LoopAction',List:[{value:'//section[@id="absent"]'}],steps:[{key:'badchild',nodeName:'ClickAction',XPath:'//button[@id="hit"]'}]}
   ]
-  await p.getByRole('button',{name:'导入',exact:true}).click()
+  await p.getByRole('button',{name:'导入任务文件',exact:true}).click()
   await p.locator('input[type=file]').setInputFiles({name:'fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({name:'预览测试',step:{steps}}))})
   const select=key=>p.locator('[data-node-key="'+key+'"]').click()
   const status=text=>p.waitForFunction(text=>document.querySelector('[role=status]')?.textContent.includes(text),text)
-  assert.equal(await p.getByLabel('点击流程节点时执行网页操作',{exact:true}).first().isChecked(),true)
+  assert.equal(await p.locator('.preview-mode input[type=checkbox]').isChecked(),true)
   await select('click');await status('已执行 点击元素');assert.equal(await tab.locator('#hit').textContent(),'1')
   await select('click');await status('已执行 点击元素');await tab.waitForFunction(()=>document.querySelector('#hit').textContent==='2')
   await select('input');await status('已执行 输入文本');assert.equal(await tab.locator('#input').inputValue(),'Hello Yunmi')
@@ -52,11 +52,11 @@ test('canvas clicks execute selected node immediately, repeated clicks, nested s
   await select('scroll');await status('已执行 操作页面');assert.ok(await tab.evaluate(()=>scrollY>0))
   await select('wait');await status('控制节点仅在完整任务中执行');assert.equal(await tab.locator('#hit').textContent(),'2')
   await select('badchild');await status('上级元素列表未匹配');assert.equal(await tab.locator('#hit').textContent(),'2')
-  await p.getByLabel('点击流程节点时执行网页操作',{exact:true}).first().uncheck()
+  await p.locator('.preview-mode input[type=checkbox]').uncheck()
   await select('click');assert.equal(await tab.locator('#hit').textContent(),'2')
   await p.getByRole('button',{name:'预览 / 执行当前节点',exact:true}).click()
   await status('已执行 点击元素');assert.equal(await tab.locator('#hit').textContent(),'3')
-  await p.getByLabel('点击流程节点时执行网页操作',{exact:true}).first().check()
+  await p.locator('.preview-mode input[type=checkbox]').check()
   await select('nav');await tab.waitForURL(url+'/next')
  }finally{await ctx?.close();if(server)await new Promise(r=>server.close(r));await fs.rm(root,{recursive:true,force:true})}
 })

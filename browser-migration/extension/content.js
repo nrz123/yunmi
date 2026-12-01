@@ -4,33 +4,37 @@
  globalThis.__yunmiPicker=picker
  // Only the active UI port owns the picker. Chrome disconnects it when the
  // panel/editor document closes, navigates away or is destroyed.
- let owner=null
+ let owner=null,expires=0,watchdog=null
+ const leaseMs=10000
  function stopOwner(port){
   if(owner!==port)return
-  owner=null
+  owner=null;expires=0;clearInterval(watchdog);watchdog=null
   picker.stop()
+ }
+ function release(port){stopOwner(port);try{port.disconnect()}catch{}}
+ function checkContext(){
+  if(!owner)return
+  let valid=false
+  try{valid=Boolean(chrome.runtime?.id)}catch{}
+  if(!valid||Date.now()>expires)release(owner)
  }
  chrome.runtime.onConnect.addListener(port=>{
   if(port.name!=='yunmi-picker-v1'||port.sender?.id!==chrome.runtime.id)return
   port.onMessage.addListener(m=>{
+   if(m?.type==='stop'){if(owner===port)release(port);return}
+   if(m?.type==='heartbeat'){if(owner===port)expires=Date.now()+leaseMs;return}
    if(m?.type!=='start')return
-   if(owner&&owner!==port){const old=owner;stopOwner(old);try{old.disconnect()}catch{}}
-   owner=port
+   if(owner&&owner!==port)release(owner)
+   owner=port;expires=Date.now()+leaseMs
+   clearInterval(watchdog);watchdog=setInterval(checkContext,1000)
    picker.start()
-   try{port.postMessage({type:'ready'})}catch{stopOwner(port)}
+   try{port.postMessage({type:'ready'})}catch{release(port)}
   })
   port.onDisconnect.addListener(()=>stopOwner(port))
  })
- window.addEventListener('pagehide',()=>{
-  const p=owner
-  if(p){stopOwner(p);try{p.disconnect()}catch{}}
- })
- // Extension reload can invalidate a content-script context. Never intercept
- // a fresh user click with a picker whose extension no longer exists.
- function checkContext(){
-  try{if(chrome.runtime?.id)return}catch{}
-  if(owner)stopOwner(owner)
- }
+ window.addEventListener('pagehide',()=>{if(owner)release(owner)})
+ // Check before picker handlers: even throttled timers cannot retain an expired
+ // selection session when the user next interacts with the page.
  for(const type of ['mouseover','mouseout','click'])document.addEventListener(type,checkContext,true)
  chrome.runtime.onMessage.addListener((m,s,reply)=>{
   if(s.id!==chrome.runtime.id)return

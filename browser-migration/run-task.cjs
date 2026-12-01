@@ -97,7 +97,7 @@ class Workflow {
                 break
             }
             case 'WaitAction':{
-                const count=Number(step.LoopTime||1)
+                const count=Number(step.LoopTime??1)
                 if(!Number.isInteger(count)||count<1||count>this.maxIterations)throw new Error('INVALID_LOOP_COUNT')
                 for(let i=0;i<count;i++){
                     this.check()
@@ -113,7 +113,7 @@ class Workflow {
                 if(state.judge)state.scope=''
                 break
             case 'EditAction':
-                await a.edit(step.List||[],xpath());break
+                if(await a.edit(step.List||[],xpath())===false)throw Error('EDIT_TARGET_MISSING');break
             case 'PageAction':
                 if(step.Type==='Scroll')await a.scroll()
                 else if(step.Type==='Back'){await a.back();state.scope=''}

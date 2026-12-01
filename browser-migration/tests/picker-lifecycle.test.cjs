@@ -32,13 +32,14 @@ test('closing picker UI releases mouse interception and restores selection style
     await p.waitForFunction(()=>document.querySelector('#status').textContent.startsWith('选择已启用'))
    }
    const before=Number(await tab.locator('#a').textContent())
+   const styles=await tab.locator('main button').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('style')))
    await tab.locator('#a').click()
    await tab.locator('#b').click()
    assert.equal(Number(await tab.locator('#a').textContent()),before)
    assert.equal(await tab.locator('#c').evaluate(n=>getComputedStyle(n).outlineColor),'rgb(255, 80, 80)')
    // No STOP button and no page refresh: actually destroy the UI document.
    await p.close()
-   await tab.waitForFunction(()=>document.querySelector('#a').getAttribute('style')===null&&document.querySelector('#b').getAttribute('style')===null&&document.querySelector('#c').getAttribute('style')==='background-color: blue')
+   await tab.waitForFunction(styles=>Array.from(document.querySelectorAll('main button')).every((n,i)=>n.getAttribute('style')===styles[i]),styles,{timeout:20000}).catch(async e=>{throw Error(type+' cleanup: '+JSON.stringify(await tab.locator('main button').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('style'))))+' expected '+JSON.stringify(styles)+'; '+e.message)})
    await tab.locator('#a').click()
    assert.equal(Number(await tab.locator('#a').textContent()),before+1)
   }
