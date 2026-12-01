@@ -1,9 +1,10 @@
 {
   "name": "yunmi-browser-migration",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "scripts": {
-    "test": "node --test tests/*.test.cjs"
+    "test": "node --test tests/*.test.cjs",
+    "register-native": "node native/register.cjs"
   },
   "dependencies": {
     "playwright": "1.56.1"

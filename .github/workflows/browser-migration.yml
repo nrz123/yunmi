@@ -29,6 +29,9 @@ jobs:
           node --check extension/panel.js
           node --check chrome-adapter.cjs
           node --check run-task.cjs
+          node --check native/host.cjs
+          node --check native/register.cjs
+          node --check extension/task-builder.js
           set -o pipefail
           npm test | tee results.tap
       - uses: actions/upload-artifact@v4

@@ -1,0 +1,54 @@
+const test=require('node:test')
+const assert=require('node:assert/strict')
+const fs=require('node:fs/promises')
+const path=require('node:path')
+const os=require('node:os')
+const {spawn}=require('node:child_process')
+const http=require('node:http')
+const {makeTask}=require('../extension/task-builder.js')
+const origin='chrome-extension://'+'a'.repeat(32)+'/'
+function send(root,msg,caller=origin){
+    return new Promise((resolve,reject)=>{
+        const p=spawn(process.execPath,[path.join(__dirname,'../native/host.cjs'),caller],{env:{...process.env,YUNMI_NATIVE_DATA:root,YUNMI_NATIVE_CHANNEL:''}})
+        let out=[],err=''
+        const timer=setTimeout(()=>{p.kill();reject(new Error('native test timeout'))},45000)
+        p.stdout.on('data',d=>out.push(d));p.stderr.on('data',d=>err+=d)
+        p.on('error',e=>{clearTimeout(timer);reject(e)})
+        p.on('close',code=>{clearTimeout(timer);try{
+            assert.equal(code,0,err);const b=Buffer.concat(out)
+            assert.equal(b.readUInt32LE(0),b.length-4)
+            resolve(JSON.parse(b.subarray(4)))
+        }catch(e){reject(e)}})
+        const body=Buffer.from(JSON.stringify(msg)),len=Buffer.alloc(4);len.writeUInt32LE(body.length)
+        p.stdin.write(len.subarray(0,2));p.stdin.write(len.subarray(2));p.stdin.end(body)
+    })
+}
+test('selection generates legacy task without dropping mixed or ambiguous fields',()=>{
+    const s={useLoop:true,loopXPath:'//article',relXPaths:['/h2'],absXPaths:[]}
+    assert.equal(makeTask('https://example.com',s).step.steps[0].steps[0].nodeName,'LoopAction')
+    assert.throws(()=>makeTask('file:///etc/passwd',s))
+    assert.throws(()=>makeTask('https://example.com',{...s,absXPaths:['//p']}))
+    assert.throws(()=>makeTask('https://example.com',{...s,relXPaths:['//h2']}))
+})
+test('native protocol: authorize, save, list, load, run actual browser, persist result',async()=>{
+    const root=await fs.mkdtemp(path.join(os.tmpdir(),'yunmi-native-'))
+    const server=http.createServer((req,res)=>{res.setHeader('Content-Type','text/html');res.end('<article><h2>Alpha</h2></article><article><h2>Beta</h2></article>')})
+    await new Promise(r=>server.listen(0,'127.0.0.1',r))
+    try{
+        await fs.writeFile(path.join(root,'origin.json'),JSON.stringify({origin}))
+        assert.equal((await send(root,{type:'ping'},'bad')).error,'ORIGIN_NOT_ALLOWED')
+        assert.equal((await send(root,{type:'ping'})).ok,true)
+        assert.equal((await send(root,{type:'unknown'})).error,'UNKNOWN_COMMAND')
+        assert.equal((await send(root,{type:'load',id:'../test'})).error,'INVALID_ID')
+        const result=await send(root,{type:'save',url:'http://127.0.0.1:'+server.address().port,name:'fixture',selection:{useLoop:true,loopXPath:'//article',relXPaths:['/h2'],absXPaths:[]}})
+        assert.equal(result.ok,true,JSON.stringify(result))
+        assert.equal((await send(root,{type:'list'})).tasks[0].id,result.id)
+        assert.equal((await send(root,{type:'load',id:result.id})).task.steps[0].nodeName,'NavigateAction')
+        const run=await send(root,{type:'run',id:result.id})
+        assert.equal(run.ok,true,JSON.stringify(run));assert.equal(run.count,2)
+        assert.deepEqual(run.preview.map(row=>row[0].value),['Alpha','Beta'])
+        assert.equal((await send(root,{type:'result',id:run.resultId})).count,2)
+        const persisted=JSON.parse(await fs.readFile(path.join(root,run.resultId+'-result.json'),'utf8'))
+        assert.equal(persisted.rows.length,2)
+    }finally{await new Promise(r=>server.close(r));await fs.rm(root,{recursive:true,force:true})}
+})
