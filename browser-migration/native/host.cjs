@@ -71,15 +71,46 @@ async function dispatch(m,{signal,onProgress,abort}={}){
             if(task?.proxy){const proxy=new URL(task.proxy);if(!['http:','https:','socks5:'].includes(proxy.protocol))throw Error('UNSUPPORTED_PROXY_PROTOCOL')}
             const id=m.id||randomUUID()
             if(m.id)await read(id,'-task')
-            const item={id,name:String(m.name||'新建任务').slice(0,100),step:task,createdAt:new Date().toISOString()}
+            const old=m.id?await read(id,'-task'):null
+            const item={id,name:String(m.name||'新建任务').slice(0,100),step:task,createdAt:old?.createdAt||new Date().toISOString(),updatedAt:new Date().toISOString()}
             await write(id,'-task',item)
             return {id,name:item.name}
         }
         case 'list':{
-            const files=(await fs.readdir(root)).filter(file=>file.endsWith('-task.json')).sort().slice(0,100)
+            const files=(await fs.readdir(root)).filter(file=>file.endsWith('-task.json')&&idOk(file.slice(0,-10)))
             const tasks=[]
-            for(const file of files){const id=file.slice(0,-10);if(idOk(id)){const task=await read(id,'-task');tasks.push({id,name:task.name,createdAt:task.createdAt})}}
-            return {tasks}
+            for(const file of files){
+                const id=file.slice(0,-10)
+                try{const task=await read(id,'-task');tasks.push({id,name:String(task.name||'未命名任务').slice(0,100),createdAt:task.createdAt,updatedAt:task.updatedAt||task.createdAt})}
+                catch{tasks.push({id,name:'无法读取的任务',error:true})}
+            }
+            const query=String(m.query||'').trim().toLowerCase().slice(0,200)
+            const filtered=tasks.filter(t=>!query||t.name.toLowerCase().includes(query)||t.id.includes(query))
+            filtered.sort((a,b)=>String(b.updatedAt||'').localeCompare(String(a.updatedAt||''))||a.id.localeCompare(b.id))
+            const offset=Math.max(0,Math.floor(Number(m.offset)||0)),limit=Math.min(100,Math.max(1,Math.floor(Number(m.limit)||100)))
+            return {tasks:filtered.slice(offset,offset+limit),total:filtered.length,offset}
+        }
+        case 'renameTask':{
+            const task=await read(m.id,'-task')
+            const name=String(m.name||'').trim().slice(0,100)
+            if(!name)throw Error('INVALID_NAME')
+            task.name=name;task.updatedAt=new Date().toISOString()
+            await write(task.id,'-task',task)
+            return {id:task.id,name}
+        }
+        case 'copyTask':{
+            const old=await read(m.id,'-task')
+            const name=String(m.name||old.name+'（副本）').trim().slice(0,100)
+            if(!name)throw Error('INVALID_NAME')
+            const id=randomUUID(),now=new Date().toISOString()
+            await write(id,'-task',{...old,id,name,createdAt:now,updatedAt:now})
+            return {id,name}
+        }
+        case 'deleteTask':{
+            const target=filename(m.id,'-task')
+            // Only delete the task definition. Historical results and media remain.
+            await fs.unlink(target)
+            return {id:m.id,deleted:true}
         }
         case 'load':{
             const task=await read(m.id,'-task')
@@ -115,7 +146,8 @@ async function dispatch(m,{signal,onProgress,abort}={}){
         }
         case 'listResults':{
             const entries=(await fs.readdir(root)).filter(f=>f.endsWith('-result.json')&&idOk(f.slice(0,-12)))
-            const ordered=await Promise.all(entries.map(async f=>({id:f.slice(0,-12),mtime:(await fs.stat(path.join(root,f)).catch(()=>({mtimeMs:0}))).mtimeMs})))
+            if(m.taskId!=null&&!idOk(m.taskId))throw Error('INVALID_ID')
+            const ordered=(await Promise.all(entries.map(async f=>{const id=f.slice(0,-12);if(m.taskId&&(await read(id,'-result').catch(()=>null))?.taskId!==m.taskId)return null;return {id,mtime:(await fs.stat(path.join(root,f)).catch(()=>({mtimeMs:0}))).mtimeMs}}))).filter(Boolean)
             ordered.sort((a,b)=>b.mtime-a.mtime||a.id.localeCompare(b.id))
             const offset=Math.max(0,Math.floor(Number(m.offset)||0)),limit=Math.min(50,Math.max(1,Math.floor(Number(m.limit)||30)))
             const results=[]

@@ -271,6 +271,29 @@ function edit(list, xpath) {
     }
     return true
 }
+function fill(xpath,value,enter=false){
+    const node=getNodes(xpath)[0]
+    if(!node)throw Error('元素不存在')
+    if(node.disabled||node.readOnly)throw Error('元素不可编辑')
+    const text=String(value??'')
+    paused=true
+    try{
+        node.focus()
+        if(node instanceof HTMLInputElement||node instanceof HTMLTextAreaElement){
+            const proto=node instanceof HTMLInputElement?HTMLInputElement.prototype:HTMLTextAreaElement.prototype
+            Object.getOwnPropertyDescriptor(proto,'value').set.call(node,text)
+        }else if(node.isContentEditable)node.textContent=text
+        else throw Error('当前元素不是文本输入框')
+        node.dispatchEvent(new Event('input',{bubbles:true}))
+        node.dispatchEvent(new Event('change',{bubbles:true}))
+        if(enter){
+            const options={key:'Enter',code:'Enter',bubbles:true,cancelable:true}
+            if(node.dispatchEvent(new KeyboardEvent('keydown',options))&&node.dispatchEvent(new KeyboardEvent('keypress',options))&&node instanceof HTMLInputElement&&node.form)node.form.requestSubmit()
+            node.dispatchEvent(new KeyboardEvent('keyup',options))
+        }
+        return true
+    }finally{paused=false}
+}
 function operate(xpath, events) {
     const node = getNodes(xpath)[0]
     if (!node) return false
@@ -282,7 +305,7 @@ function operate(xpath, events) {
         return true
     } finally {paused=false}
 }
-return {getNodes,nodeXPath,toXPath,xpaths,extract,edit,operate,
+return {getNodes,nodeXPath,toXPath,xpaths,extract,edit,operate,fill,
     start:()=>setListener(document),stop:()=>clearListener(document),clear,selectSimilar}
 }
 global.YunmiDOM = Object.freeze({create})

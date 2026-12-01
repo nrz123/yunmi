@@ -19,6 +19,9 @@ test('shared DOM and legacy task in real Chromium, including async data and relo
         assert.equal((await adapter.xpaths(['//article'])).length,2)
         await adapter.fill('//input','hello')
         assert.equal(await adapter.page.locator('input').inputValue(),'hello')
+        const fill=await adapter.page.evaluate(()=>{let events=[];const input=document.querySelector('input');for(const type of ['input','change','keydown'])input.addEventListener(type,e=>events.push(type+(e.key||'')));const picker=YunmiDOM.create();picker.start();picker.fill('//input','preview text',true);picker.stop();return {value:input.value,events}})
+        assert.equal(fill.value,'preview text')
+        assert.deepEqual(fill.events,['input','change','keydownEnter'])
         await adapter.click('//button')
         const selection=await adapter.page.evaluate(()=>{
             let result

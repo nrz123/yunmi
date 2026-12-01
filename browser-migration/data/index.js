@@ -2,6 +2,7 @@ import nativeClient from '../extension/native-client.js'
 import {columns,fieldIndex,cell,filterRows,matrix,csv} from './table-model.cjs'
 import ExcelJS from 'exceljs'
 const native=m=>nativeClient.request(m)
+const taskId=new URLSearchParams(location.search).get('task')
 const $=id=>document.getElementById(id)
 const state={result:null,revision:null,cols:[],selected:new Set(),page:0,historyOffset:0,historyTotal:0,busy:false}
 const size=25,historySize=30
@@ -20,7 +21,7 @@ function updateButtons(){
 }
 async function action(fn){if(state.busy)return;state.busy=true;updateButtons();try{await fn()}catch(e){status(e.message==='RESULT_CHANGED'?'数据已被其他窗口修改，请刷新后重试':e.message==='RESULT_BUSY'?'数据文件正在编辑，请稍后刷新重试':e.message||String(e),true)}finally{state.busy=false;updateButtons();updatePagination()}}
 async function history(){
- const r=await native({type:'listResults',offset:state.historyOffset,limit:historySize})
+ const r=await native({type:'listResults',offset:state.historyOffset,limit:historySize,...(taskId?{taskId}:{})})
  state.historyTotal=r.total
  const select=$('history');select.replaceChildren(new Option('选择历史采集结果',''))
  for(const item of r.results){
