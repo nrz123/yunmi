@@ -1,24 +1,49 @@
-# Browser migration preview
-This experimental branch is based on reliability-ci. Main is unchanged.
+# Yunmi browser migration — functional port
 
-## Run without Electron (read-only subset)
-Install Chrome, Node 22, then:
-```
+This branch replaces Electron's embedded WebContentsView and IPC bridge with a Chrome extension UI plus a local Native Messaging runner. The original Electron application and its `src/browser.js` task JSON remain unchanged on the main branch. The extension is not an iframe browser: it controls the user's real Chrome tab for element selection/preview and launches a separate, isolated Chrome context for task execution.
+
+## Build and install
+
+```bash
 cd browser-migration
 npm install
-node run-task.cjs path/to/task.json
+npm run build:editor
+npm test
 ```
-The interpreter now handles all 11 action names, including bounded waits, nested branch/loop control, cookie lists supplied by the user, and text/regex/append data handling. Some variants remain intentionally unsupported: NewPage/popup workflows, full task-specific data lookup without an injected checkData provider, legacy arbitrary property editing, protected/streaming media, proxy/custom UA and exact recursion equivalence. Cancellation is checked between operations and during explicit waits; no automatic repeat of side-effecting actions. Test evidence, not action-name coverage, determines parity.
 
-## Chrome extension
-Open chrome://extensions, enable developer mode, load unpacked `browser-migration/extension`, click toolbar icon on an authorized HTTP(S) page, then Start. Select elements and copy old-format XPath JSON. No broad host permissions. Re-enable manually after reload. Sidebar isn't the full Yunmi UI; native connection and read-only task generation are provided in the next section. Use only pages you have permission to access.
+Load `browser-migration/extension` as an unpacked extension at `chrome://extensions`. Open a permitted HTTP(S) page, click the Yunmi extension icon, and use the full editor. The editor can be opened as a separate window; the real web page stays in its Chrome tab. The browser extension uses `activeTab`, `scripting`, and explicit cookie access. It does not request blanket host access.
 
-## Shared DOM / Electron fallback
-`extension/dom-core.js` is the source of truth. The generated src/preload.js keeps the existing IPC and base64 runApi signatures. It does not change browser identity or media internals. Direct media URLs and browser-permitted canvas extraction work; protected/blob streaming capture and arbitrary Edit properties are not supported. Existing Electron UI and original Run remain on the experimental branch; full production parity is not established. Electron packaging already includes src/preload.js.
-`node build-preload.cjs` regenerates the Electron shim. Run `npm test` after `npx playwright install chromium`. Tests use local authorized fixtures and standard Chromium; manual extension UI and actual browser-to-host registration still require verification.
+Register the local runner for the current extension ID:
 
-## Native local service (experimental)
-Install dependencies with npm install. Load the unpacked extension, copy its 32-character ID from chrome://extensions and run `npm run register-native -- <extension-id> chrome`. The current-user registration permits only that extension. Restart Chrome if needed. Open an authorized page, click the toolbar icon, Start selection, select fields, Generate task, Connect local service, Save, and explicitly Run. Results are saved in ~/.yunmi-native as UUID-named JSON files; the panel returns a short preview. No HTTP port is opened. Generated tasks are currently read-only navigation/loop/text extraction, not arbitrary imported workflows. Browser is a fresh independent context, not the user's signed-in profile. The native process supports bounded one-request execution; no persistent scheduling or guaranteed background continuation if the panel closes. On navigation, re-enable selection. Registration on Windows/macOS and actual Chrome extension/native transport require target-platform validation; tests exercise the host through the exact binary stdio protocol with local Chromium fixtures. Keep the checkout at its registered path. To remove registration, delete the com.yunmi.collector manifest (and Windows HKCU registry entry) and remove ~/.yunmi-native only if you no longer need its saved data.
+```bash
+npm run register-native -- <extension-id> chrome
+```
 
-## Full workflow editor preview (0.3)
-Run npm install && npm run build:editor before loading/reloading the extension. Open the target page and invoke the toolbar action, then click the sidebar workflow editor or open a separate editor window. The side panel keeps the real Chrome page visible next to the workflow; in the separate window the user may arrange the two windows. The editor uses the original 10 React property panels and a port of CookieAction without Electron file IPC. Flow tree is native React (drag/drop, insert, reorder, delete), no GoJS. Real webpage remains the real Chrome tab, not an iframe; use the side panel beside it or switch to the bound target tab when using a separate window. Editor receives selection events while open. Chrome may require renewed activeTab permission on cross-origin navigation. Save/import/export legacy task JSON; run only after confirmation through native service. Explicit preview replaces automatic side effects when selecting a node. Cookie import/export uses user-provided data, no live profile cookie extraction. Proxy/UA fields remain in imported files but execution rejects them; media, cross-origin frames, native registration on Windows, popup workflows, persistent scheduling and exact feature parity remain unverified. F12 opens Chrome DevTools. Build artifacts can be downloaded from Actions.
+Restart Chrome if it was already open. The native host only accepts the registered extension origin and stores task/result JSON under `~/.yunmi-native` (Windows: the user's home directory). Remove the registered native-host manifest and registry key (Windows) to uninstall it.
+
+## Migrated browser.js behavior
+
+- Task name, save, task list, load, legacy JSON import/export, and full result export.
+- Original 11 action types and React/Ant Design property editors.
+- Native React flow tree: add/drag, nested groups, select, reorder, delete, and child insertion. GoJS is not used.
+- Real-tab selection: absolute/relative XPath, repeated-element grouping, highlight/clear, text entry, click, repeated click, extraction, and branch creation.
+- Node preview for navigation, click, text, edit, page actions, cookie actions, loop and extraction sample data. Optional compatibility setting restores automatic preview when selecting a node; it is off by default because some previews perform page actions.
+- Cookie groups: explicitly import current-tab cookies after user action, edit, import/export JSON, apply to the current tab for preview, or apply to the isolated task context when running.
+- Task runner: navigation, nested pages, popup navigation, cookies, text input/Enter, click/right-click, DOM edit, scrolling/back/reload, branch/else, XPath loops, wait loops, extraction, regex transforms, append/replace rows, recursion via `out` and `MaxRec`, QuitAction Continue/Break/End, progress, cancellation, and result paging.
+- Per-task HTTP/HTTPS/SOCKS5 proxy for the isolated run only. The current Chrome profile's proxy is not modified.
+- IMG canvas extraction is persisted as local files. Direct HTTP(S) video/audio URLs are downloaded when the server returns a video/audio content type; file size is capped at 100 MB. The result JSON references files under `downloads/<task-id>/`.
+
+## Compatibility boundaries
+
+- Existing JSON task structures are retained. The native runner validates imported workflows and refuses unknown node types instead of silently skipping them.
+- The original `CheckData` callback in `src/main.js` always returned `false`; this migration preserves that behavior. It is not a real duplicate-detection service.
+- The old `Slice` checkbox is retained in task JSON, but the original `src/run.js` did not implement parallel execution for it either.
+- Custom User-Agent spoofing is not applied. The extension uses standard Chrome identity and does not copy Electron fingerprint overrides.
+- The original preload monkey-patched MediaSource and recorded MSE buffers to reconstruct streaming media. That stream interception is intentionally not reproduced. Public direct media URLs and browser-permitted canvas image extraction are supported; DRM/protected/blob streams are not captured.
+- Browser-native dialogs, OS file paths, arbitrary JavaScript injection through EditAction, profile-wide cookie extraction, and Electron DevTools APIs are not copied. Cookie reads are explicit and scoped to the current authorized tab; EditAction blocks event-handler and javascript: attributes.
+- The original runtime's `Slice` property is data-only. Cross-origin iframe selection, browser extensions pages, and restricted schemes remain subject to Chrome's security boundaries.
+- Windows native-host registration and the installed extension workflow need target-machine acceptance testing. Linux CI exercises Chromium, the React editor, task execution, native messaging protocol and local fixture pages. Passing CI does not prove every public website works.
+
+## Tests
+
+`npm test` runs local Chromium fixtures, DOM selection, dynamic content, action execution, cookies, nested loops, recursion, native host persistence, result paging, and extension UI. No external production site is scraped by the test suite.

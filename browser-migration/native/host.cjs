@@ -22,6 +22,7 @@ async function storeAssets(rows,taskId){
     const dir=path.join(root,'downloads',taskId)
     let count=0
     for(const row of rows)for(const field of row){
+        if(field.asset)count++
         const match=typeof field.value==='string'&&field.value.match(/^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/)
         if(!match)continue
         const ext=match[1]==='jpeg'?'jpg':match[1]
@@ -91,6 +92,7 @@ async function dispatch(m,{signal,onProgress,abort}={}){
             const timeout=setTimeout(()=>{abort?.();adapter.close().catch(()=>{})},15*60*1000)
             try{
                 await adapter.start({headless:true,channel:process.env.YUNMI_NATIVE_CHANNEL??'chrome',proxy:task.proxy})
+                adapter.assetDir=path.join(root,'downloads',saved.id)
                 if(runSignal.aborted)throw new Error('TASK_CANCELLED')
                 const rows=await run(task.steps,adapter,'',[],{signal:runSignal,maxIterations:10000,checkData:async()=>false,onProgress})
                 if(runSignal.aborted)throw new Error('TASK_CANCELLED')

@@ -124,6 +124,24 @@ class ChromeAdapter {
         }while(!this.page.isClosed())
         return result
     }
+    async downloadMedia(value){
+        const url=new URL(value)
+        if(!['http:','https:'].includes(url.protocol)||url.username||url.password)throw new Error('INVALID_MEDIA_URL')
+        if(!this.assetDir)throw new Error('MEDIA_OUTPUT_NOT_CONFIGURED')
+        const response=await this.context.request.get(url.href,{timeout:60000,headers:{referer:this.page.url()}})
+        if(!response.ok())throw new Error('MEDIA_HTTP_'+response.status())
+        const type=(response.headers()['content-type']||'').split(';')[0].toLowerCase()
+        if(!/^(video|audio)\//.test(type))throw new Error('NOT_MEDIA_CONTENT')
+        const body=await response.body()
+        if(body.length>100*1024*1024)throw new Error('MEDIA_TOO_LARGE')
+        const crypto=require('node:crypto'),fs=require('node:fs/promises')
+        await fs.mkdir(this.assetDir,{recursive:true,mode:0o700})
+        const ext=({ 'video/mp4':'mp4','video/webm':'webm','video/ogg':'ogv','audio/mpeg':'mp3','audio/mp4':'m4a','audio/ogg':'ogg','audio/wav':'wav' })[type]||url.pathname.split('.').pop().slice(0,8)||'bin'
+        const hash=crypto.createHash('sha256').update(body).digest('hex')
+        const name=hash+'.'+ext
+        await fs.writeFile(path.join(this.assetDir,name),body,{flag:'wx'}).catch(e=>{if(e.code!=='EEXIST')throw e})
+        return name
+    }
     async extract(fields,scope=''){
         const selectors=(fields||[]).filter(f=>!['URL','Source','Value','Title','Time'].includes(f.type)).map(f=>scope+(f.XPath||'')).filter(Boolean)
         if(selectors.length)await this.xpaths(selectors)
