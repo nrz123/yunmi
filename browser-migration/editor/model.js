@@ -18,6 +18,17 @@ export function add(root,id,node,mode='auto'){
 }
 export function remove(root,id){const t=find(root,id);if(t?.parent){t.parent.steps.splice(t.parent.steps.indexOf(t.node),1);return t.parent.key||t.parent.steps[0]?.key}return id}
 export function move(root,id,delta){const t=find(root,id);if(!t?.parent)return;const list=t.parent.steps,i=list.indexOf(t.node),j=i+delta;if(j>=0&&j<list.length)[list[i],list[j]]=[list[j],list[i]]}
+export function wrap(root,id,wrapper){
+ const target=find(root,id)
+ if(!target?.parent)throw Error('请先选择要包裹的流程节点')
+ if(!groups.has(wrapper.nodeName))throw Error('只能使用容器节点作为外层节点')
+ if(wrapper.key===id||find(target.node,wrapper.key))throw Error('不能将节点包裹进自身')
+ const index=target.parent.steps.indexOf(target.node)
+ if(index<0)throw Error('流程节点位置已变化，请重新选择')
+ wrapper.steps=[target.node,...(wrapper.steps||[])]
+ target.parent.steps.splice(index,1,wrapper)
+ return wrapper
+}
 export function relocate(root,id,targetId,mode){
  const source=find(root,id),target=find(root,targetId)
  if(!source?.parent||!target||id===targetId||find(source.node,targetId))throw Error('不能将节点移入自身或其子节点')

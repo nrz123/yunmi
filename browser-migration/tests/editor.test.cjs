@@ -103,5 +103,28 @@ test('React workflow editor renders all 11 original property panels and supports
   assert.equal(await p.locator('.canvas .step').count(),12)
   await p.getByLabel('删除当前节点').click()
   assert.equal(await p.locator('.canvas .step').filter({hasText:'结束流程'}).count(),0)
+
+  // A session-list container can wrap an existing open-page node without
+  // discarding its nested actions. The default auto mode should do this too.
+  await p.getByText('点击流程节点时执行网页操作').click()
+  await p.getByLabel('插入位置').selectOption('root')
+  await p.locator('.palette button').filter({hasText:'打开网页'}).click()
+  const nav=p.locator('.canvas .step.selected')
+  const navKey=await nav.getAttribute('data-node-key')
+  await p.getByLabel('插入位置').selectOption('child')
+  await p.locator('.palette button').filter({hasText:'点击元素'}).click()
+  await p.locator('.canvas .step[data-node-key="'+navKey+'"]').click()
+  await p.getByLabel('插入位置').selectOption('auto')
+  await p.locator('.palette button').filter({hasText:'会话列表'}).click()
+  const wrappedNav=p.locator('.canvas .step[data-node-key="'+navKey+'"]')
+  await wrappedNav.waitFor()
+  const wrapperName=await wrappedNav.evaluate(el=>el.closest('.nested')?.previousElementSibling?.textContent?.trim())
+  assert.equal(wrapperName,'会话列表')
+  assert.equal(await wrappedNav.locator('xpath=following-sibling::div[contains(@class,"nested")]//button').count(),1)
+  assert.equal(await p.locator('.canvas .step.selected').innerText(),'会话列表')
+  // Explicit wrap mode is also available for other container nodes.
+  await p.getByLabel('插入位置').selectOption('wrap')
+  await p.locator('.palette button').filter({hasText:'延时等待'}).click()
+  assert.equal(await p.locator('.canvas .step[data-node-key="'+navKey+'"]').evaluate(el=>el.closest('.nested')?.previousElementSibling?.textContent?.trim()),'延时等待')
  }finally{await ctx?.close();if(server)await new Promise(r=>server.close(r));await fs.rm(root,{recursive:true,force:true})}
 })
