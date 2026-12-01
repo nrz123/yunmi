@@ -156,7 +156,7 @@ async function main(){
     process.stdin.once('end',()=>controller.abort())
     process.stdin.once('close',()=>controller.abort())
     try{
-        const result=await dispatch(message,{signal:controller.signal,abort:reason=>controller.abort(reason?new Error(reason):undefined),onProgress:progress=>send({ok:true,type:'progress',progress})})
+        const result=await dispatch(message,{signal:controller.signal,abort:reason=>controller.abort(reason?new Error(reason):undefined),onProgress:progress=>send({ok:true,type:'progress',progress}).catch(()=>{})})
         await send({ok:true,...result})
     }catch(error){
         if(!controller.signal.aborted||controller.signal.reason?.message==='TASK_TIMEOUT')await send({ok:false,error:String(error.message||controller.signal.reason?.message||error).slice(0,500)}).catch(()=>{})
