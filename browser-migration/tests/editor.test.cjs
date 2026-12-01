@@ -10,6 +10,7 @@ test('React workflow editor renders all 11 original property panels and supports
   await fs.cp(path.resolve(__dirname,'../extension'),extension,{recursive:true})
   const manifestPath=path.join(extension,'manifest.json'),manifest=JSON.parse(await fs.readFile(manifestPath,'utf8'))
   assert.ok(manifest.permissions.includes('tabs'),'the picker must be able to read the active tab URL')
+  assert.equal(manifest.side_panel.default_path,'editor.html')
   manifest.host_permissions=['http://127.0.0.1/*'];await fs.writeFile(manifestPath,JSON.stringify(manifest)) // fixture-only permission
   ctx=await chromium.launchPersistentContext(root,{channel:'chromium',headless:true,args:['--disable-extensions-except='+extension,'--load-extension='+extension]})
   const worker=ctx.serviceWorkers()[0]||await ctx.waitForEvent('serviceworker',{timeout:15000})
@@ -66,7 +67,11 @@ test('React workflow editor renders all 11 original property panels and supports
   await panel.locator('#stop').click()
   await panel.waitForFunction(()=>document.querySelector('#status').textContent==='操作完成')
   await panel.close()
-  const p=await ctx.newPage();await p.goto('chrome-extension://'+new URL(worker.url()).hostname+'/editor.html?tab='+tabId)
+  const p=await ctx.newPage();await p.goto('chrome-extension://'+new URL(worker.url()).hostname+'/'+manifest.side_panel.default_path)
+  // Playwright opens the side-panel document as a tab; choose the real target explicitly if needed.
+  await p.getByLabel('目标网页').waitFor()
+  await p.getByLabel('目标网页').locator('option[value="'+tabId+'"]').waitFor({state:'attached'})
+  await p.getByLabel('目标网页').selectOption(String(tabId))
   await p.getByRole('status').waitFor()
   await p.waitForFunction(()=>document.querySelector('[role=status]')?.textContent==='已绑定目标网页')
   await p.getByRole('switch').click()
