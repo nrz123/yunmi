@@ -33,6 +33,22 @@ test('shared DOM and legacy task in real Chromium, including async data and relo
             return result
         })
         assert.equal(selection.absXPaths.length,1)
+        const restored=await adapter.page.evaluate(()=>{
+          const node=document.querySelector('h2'),picker=YunmiDOM.create()
+          node.removeAttribute('style');picker.start()
+          node.dispatchEvent(new MouseEvent('mouseover',{bubbles:true,cancelable:true}))
+          node.dispatchEvent(new MouseEvent('mouseout',{bubbles:true,cancelable:true}))
+          node.dispatchEvent(new MouseEvent('mouseover',{bubbles:true,cancelable:true}))
+          node.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}))
+          picker.stop()
+          const exact=node.getAttribute('style')
+          picker.start()
+          node.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}))
+          node.style.color='purple'
+          picker.stop()
+          return {exact,color:node.style.color,outline:node.style.outlineColor,background:node.style.backgroundColor}
+        })
+        assert.deepEqual(restored,{exact:null,color:'purple',outline:'',background:''})
         assert.equal(await adapter.page.evaluate(xpath=>YunmiDOM.create().getNodes(xpath)[0].textContent,selection.absXPaths[0]),'Alpha')
         await adapter.page.evaluate(()=>setTimeout(()=>{const h=document.createElement('h3');h.textContent='late field';document.body.append(h)},500))
         const delayed=await adapter.extract([{type:'Text',XPath:'//h2'},{type:'Text',XPath:'//h3'}])

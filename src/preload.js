@@ -59,23 +59,63 @@ let loopXPath = []
 let relXPaths = []
 let useLoop = false
 const originals=new Map()
+// Construct the style on a detached element. Mutating node.style directly
+// can cause Chromium's lazy CSSOM synchronization to leave an empty attribute
+// after removeAttribute, especially after repeated hover transitions.
+function styleOf(attr){
+    const style=document.createElement('span').style
+    style.cssText=attr??''
+    return style
+}
 function paint(node,kind){
-    if(!originals.has(node))originals.set(node,node.getAttribute('style'))
-    const s=node.style
-    if(kind==='hover'){
-        s.setProperty('background-image','radial-gradient(ellipse, rgba(51, 186, 255, 0.5), rgba(71, 180, 234, 0.5))','important')
-    }else{
-        s.setProperty('background-image','none','important')
-        s.setProperty('background-color',kind==='similar'?'#FFEDED':'#E5F5E9','important')
-        s.setProperty('outline',kind==='similar'?'1px dashed #FF5050':'1px solid #00A23B','important')
+    const attr=node.getAttribute('style'),s=styleOf(attr)
+    let record=originals.get(node)
+    if(!record){
+        record={attr,last:attr,changed:false,properties:new Map()}
+        originals.set(node,record)
+    }else if(attr!==record.last)record.changed=true
+    const put=(name,value)=>{
+        const current=[s.getPropertyValue(name),s.getPropertyPriority(name)]
+        let p=record.properties.get(name)
+        if(!p||current[0]!==p.applied[0]||current[1]!==p.applied[1]){
+            p={before:current,applied:current}
+            record.properties.set(name,p)
+        }
+        s.setProperty(name,value,'important')
+        p.applied=[s.getPropertyValue(name),s.getPropertyPriority(name)]
     }
+    if(kind==='hover'){
+        put('background-image','radial-gradient(ellipse, rgba(51, 186, 255, 0.5), rgba(71, 180, 234, 0.5))')
+    }else{
+        put('background-image','none')
+        put('background-color',kind==='similar'?'#FFEDED':'#E5F5E9')
+        put('outline-width','1px')
+        put('outline-style',kind==='similar'?'dashed':'solid')
+        put('outline-color',kind==='similar'?'#FF5050':'#00A23B')
+    }
+    node.setAttribute('style',s.cssText)
+    record.last=node.getAttribute('style')
 }
 function restore(node){
-    if(!originals.has(node))return
-    const style=originals.get(node)
-    if(style===null)node.removeAttribute('style')
-    else node.setAttribute('style',style)
+    const record=originals.get(node)
+    if(!record)return
     originals.delete(node)
+    const attr=node.getAttribute('style')
+    if(!record.changed&&attr===record.last){
+        if(record.attr===null)node.removeAttribute('style')
+        else node.setAttribute('style',record.attr)
+        return
+    }
+    // Preserve unrelated inline-style changes made by the website itself.
+    const s=styleOf(attr)
+    for(const [name,p] of record.properties){
+        if(s.getPropertyValue(name)===p.applied[0]&&s.getPropertyPriority(name)===p.applied[1]){
+            if(p.before[0])s.setProperty(name,p.before[0],p.before[1])
+            else s.removeProperty(name)
+        }
+    }
+    if(!s.cssText&&record.attr===null)node.removeAttribute('style')
+    else node.setAttribute('style',s.cssText)
 }
 const equalXPath=(a,b)=>a.length===b.length&&a.every((x,i)=>x.tagName===b[i].tagName&&x.index===b[i].index)
 function initloop(){
@@ -211,8 +251,8 @@ let removeListener = document => {
     document.removeEventListener('click', click, true)
 }
 let clearListener = document => {
-    clear()
     removeListener(document)
+    clear()
 }
 
 function absolute(node) {

@@ -21,6 +21,7 @@ test('closing picker UI releases mouse interception and restores selection style
   assert.ok(tabId);await probe.close()
   const origin='chrome-extension://'+new URL(worker.url()).hostname+'/'
   for(const type of ['editor','panel']){
+   const styles=await tab.locator('main button').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('style')))
    const p=await ctx.newPage();await p.goto(origin+type+'.html?tab='+tabId)
    if(type==='editor'){
     await p.waitForFunction(()=>document.querySelector('[role=status]')?.textContent==='已绑定目标网页')
@@ -32,7 +33,6 @@ test('closing picker UI releases mouse interception and restores selection style
     await p.waitForFunction(()=>document.querySelector('#status').textContent.startsWith('选择已启用'))
    }
    const before=Number(await tab.locator('#a').textContent())
-   const styles=await tab.locator('main button').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('style')))
    await tab.locator('#a').click()
    await tab.locator('#b').click()
    assert.equal(Number(await tab.locator('#a').textContent()),before)
