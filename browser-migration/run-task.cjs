@@ -1,56 +1,55 @@
-// Electron-independent legacy interpreter. Explicit errors for unsupported variants.
+// Interpreter for the original Yunmi task JSON. No Electron APIs are used.
 const fs=require('node:fs')
 const {ChromeAdapter}=require('./chrome-adapter.cjs')
 class Workflow {
     constructor(adapter,options={}){
-        this.adapter=adapter
-        this.options=options
-        this.rows=[]
-        this.buffer=[]
-        this.nodes=new Map()
-        this.queues=new Map()
-        this.signal=options.signal
-        this.maxIterations=options.maxIterations??10000
-        this.iterations=0
+        this.adapter=adapter;this.options=options;this.rows=[];this.buffer=[]
+        this.nodes=new Map();this.queues=new Map();this.signal=options.signal
+        this.maxIterations=options.maxIterations??10000;this.iterations=0
     }
     check(){
         if(this.signal?.aborted)throw new Error('TASK_CANCELLED')
         if(++this.iterations>this.maxIterations)throw new Error('ITERATION_LIMIT')
     }
     index(steps){
-        for(const s of steps||[]){
-            if(s.key){if(this.nodes.has(s.key))throw new Error('DUPLICATE_STEP_KEY');this.nodes.set(s.key,s);this.queues.set(s.key,[])}
-            this.index(s.steps)
+        for(const step of steps||[]){
+            if(step.key){
+                if(this.nodes.has(step.key))throw new Error('DUPLICATE_STEP_KEY')
+                this.nodes.set(step.key,step);this.queues.set(step.key,[])
+            }
+            this.index(step.steps)
         }
     }
-    flush(){if(this.buffer.length){this.rows.push(this.buffer);this.buffer=[]}}
+    progress(step){this.options.onProgress?.({key:step.key||'',nodeName:step.nodeName||'Unknown',completed:this.iterations})}
+    flush(){
+        if(this.buffer.length){this.rows.push(this.buffer.map(field=>({...field})));this.buffer=[]}
+    }
     async execute(steps,scope=''){
         this.index(steps)
-        const state={scope,depth:0,judge:false}
-        const result=await this.sequence(steps,state)
-        if(result&&result!=='End')throw new Error('LOOP_CONTROL_OUTSIDE_LOOP')
+        const result=await this.sequence(steps,{scope,depth:0,judge:false})
+        if(result==='Break'||result==='Continue'||result==='End'){}
+        else if(result)throw new Error('INVALID_CONTROL_FLOW')
         this.flush()
         return this.rows
     }
     async sequence(steps,state){
         for(const step of steps||[]){
-            this.check()
+            this.check();this.progress(step)
             const result=await this.action(step,state)
             if(result)return result
         }
     }
     async nested(step,state){return this.sequence(step.steps,{...state})}
     async each(step,state,handler){
-        const queue=this.queues.get(step.key)||[]
-        const list=step.List||[]
+        const queue=this.queues.get(step.key)||[],list=step.List||[]
         let i=0
         while(i<list.length||queue.length){
             this.check()
             const item=i<list.length?list[i++]:queue.shift()
             if(item?.RecInvalids?.includes(state.depth))continue
             const control=await handler(item)
-            if(control==='End')return control
-            if(control==='Break')break
+            if(control==='End')return 'End'
+            if(control==='Break')return 'Break'
         }
     }
     async delay(seconds=0){
@@ -66,15 +65,15 @@ class Workflow {
         })
     }
     async action(step,state){
-        const a=this.adapter
-        const xpath=()=>state.scope+(step.XPath||'')
+        const a=this.adapter,xpath=()=>state.scope+(step.XPath||'')
         switch(step.nodeName){
             case 'NavigateAction':
-                if(step.NewPage)throw new Error('UNSUPPORTED_NEW_PAGE')
                 return this.each(step,state,async item=>{
-                    await a.open(item.value)
-                    state.scope=''
-                    return this.nested(step,{...state,depth:item.recursion||0})
+                    const navigate=async()=>{
+                        await a.open(item.value,{waitSeconds:step.WaitSeconds??3})
+                        return this.nested(step,{...state,scope:'',depth:item.recursion||0})
+                    }
+                    return step.NewPage?a.withNewPage(navigate):navigate()
                 })
             case 'CookieAction':
                 return this.each(step,state,async cookies=>{
@@ -88,11 +87,11 @@ class Workflow {
                     return this.nested(step,{...state,depth:item.recursion||0})
                 })
             case 'LoopAction':{
-                const list=(step.List||[]).filter(i=>!i.RecInvalids?.includes(state.depth)).map(i=>state.scope+i.value)
+                const list=(step.List||[]).filter(item=>!item.RecInvalids?.includes(state.depth)).map(item=>state.scope+(item.value||''))
                 for(const target of await a.xpaths(list)){
                     this.check()
                     const result=await this.nested(step,{...state,scope:target})
-                    if(result==='End')return result
+                    if(result==='End')return 'End'
                     if(result==='Break')break
                 }
                 break
@@ -103,7 +102,7 @@ class Workflow {
                 for(let i=0;i<count;i++){
                     this.check()
                     const result=await this.nested(step,state)
-                    if(result==='End')return result
+                    if(result==='End')return 'End'
                     if(result==='Break')break
                     await this.delay(step.WaitSeconds||0)
                 }
@@ -119,44 +118,50 @@ class Workflow {
                 if(step.Type==='Scroll')await a.scroll()
                 else if(step.Type==='Back'){await a.back();state.scope=''}
                 else if(step.Type==='Reload'){await a.reload();state.scope=''}
-                else throw new Error('UNSUPPORTED_PAGE_ACTION')
+                else throw new Error('UNSUPPORTED_PAGE_ACTION: '+step.Type)
+                await a.waitForStable?.(step.WaitSeconds??1)
                 break
-            case 'BranchAction':
+            case 'BranchAction':{
                 if(step.Else&&state.judge){state.judge=false;break}
-                if(step.CheckData){
-                    if(!this.options.checkData)throw new Error('CHECK_DATA_PROVIDER_REQUIRED')
-                    state.judge=Boolean(await this.options.checkData(this.buffer))
-                }else state.judge=await a.exists(xpath())
+                if(step.CheckData)state.judge=Boolean(await (this.options.checkData?.(this.buffer)??false))
+                else state.judge=await a.exists(xpath())
                 if(state.judge)return this.nested(step,state)
                 break
+            }
             case 'QuitAction':
                 if(!['Continue','Break','End'].includes(step.Type))throw new Error('INVALID_QUIT_TYPE')
                 return step.Type
             case 'ExtractDataAction':{
                 const records=await a.extract(step.List||[],state.scope)
                 for(const field of records){
-                    for(const reg of field.regs||[])field.value=field.value.replace(new RegExp(reg.source||'','img'),reg.target||'')
+                    let value=String(field.value??'')
+                    for(const reg of field.regs||[]){try{value=value.replace(new RegExp(reg.source||'','img'),reg.target||'')}catch{}}
+                    field.value=value
                     if(field.out){
                         const target=this.nodes.get(field.out)
                         if(!target||!['NavigateAction','EnterTextAction'].includes(target.nodeName))throw new Error('INVALID_RECURSION_TARGET')
-                        if(state.depth<Number(target.MaxRec||0))this.queues.get(field.out).push({value:field.value,recursion:state.depth+1})
+                        const max=Number(target.MaxRec||0)
+                        if(state.depth<max)this.queues.get(field.out).push({value,recursion:state.depth+1})
                     }
                 }
                 if(!records.length)break
                 if(step.IsAppend){
                     for(const record of records){
-                        const old=this.buffer.find(f=>f.key===record.key)
+                        const old=this.buffer.find(field=>field.key===record.key)
                         if(old)old.value+='\n'+record.value
                         else this.buffer.push(record)
                     }
                 }else{
-                    const index=this.buffer.findIndex(f=>f.key===records[0].key)
-                    if(index>=0){this.rows.push(this.buffer);this.buffer=this.buffer.slice(0,index)}
+                    const index=this.buffer.findIndex(field=>field.key===records[0].key)
+                    if(index>=0){
+                        this.rows.push(this.buffer.map(field=>({...field})))
+                        this.buffer=this.buffer.slice(0,index)
+                    }
                     this.buffer.push(...records)
                 }
                 break
             }
-            default:throw new Error('Unsupported workflow node: '+step.nodeName)
+            default:throw new Error('UNSUPPORTED_WORKFLOW_NODE: '+step.nodeName)
         }
     }
 }
@@ -169,14 +174,12 @@ async function main(){
     const input=JSON.parse(fs.readFileSync(process.argv[2],'utf8'))
     const task=typeof input.step==='string'?JSON.parse(input.step):input.step||input
     if(!Array.isArray(task.steps))throw new Error('Task steps required')
-    if(task.proxy||task.userAgent)throw new Error('Legacy proxy or custom UA not supported in preview')
-    const adapter=new ChromeAdapter()
-    const controller=new AbortController()
+    const adapter=new ChromeAdapter(),controller=new AbortController()
     process.once('SIGINT',()=>controller.abort())
     try{
-        await adapter.start({headless:process.env.YUNMI_HEADLESS==='1',channel:process.env.YUNMI_CHANNEL??'chrome'})
+        await adapter.start({headless:process.env.YUNMI_HEADLESS==='1',channel:process.env.YUNMI_CHANNEL??'chrome',proxy:task.proxy})
         console.log(JSON.stringify(await run(task.steps,adapter,'',[],{signal:controller.signal}),null,2))
-    } finally {await adapter.close()}
+    }finally{await adapter.close()}
 }
 if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1})
 module.exports={run,Workflow}
