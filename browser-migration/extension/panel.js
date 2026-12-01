@@ -6,13 +6,14 @@ const status=document.querySelector('#status')
 const tasks=document.querySelector('#tasks')
 const show=x=>{output.value=JSON.stringify(x,null,2)}
 async function target(){
-    return boundTab?chrome.tabs.get(boundTab):(await chrome.tabs.query({active:true,currentWindow:true}))[0]
+    return boundTab?chrome.tabs.get(boundTab):(await chrome.tabs.query({active:true,lastFocusedWindow:true}))[0]
 }
 async function refreshTarget(){
     try{targetTab=await target()}catch{targetTab=null}
 }
 refreshTarget()
 chrome.tabs.onActivated.addListener(()=>{if(!boundTab)refreshTarget()})
+chrome.windows.onFocusChanged.addListener(()=>{if(!boundTab)refreshTarget()})
 chrome.tabs.onUpdated.addListener((id,change)=>{
     if(id===targetTab?.id)refreshTarget()
     if(id===tabId&&(change.status==='loading'||change.url)){
@@ -27,7 +28,8 @@ async function command(type) {
             // Cache the active tab before the click so the permission prompt is
             // invoked directly from the user's gesture, without an intervening await.
             const tab=targetTab
-            if(!tab?.id||!/^https?:/.test(tab.url||''))throw new Error('请在普通 HTTP(S) 网页点击工具栏云觅图标，再开始选择')
+            if(!tab?.id)throw new Error('没有获取到当前活动标签页。请先切换到目标网页，再重新打开云觅侧栏')
+            if(!/^https?:/i.test(tab.url||''))throw new Error('当前活动标签页不是普通 HTTP(S) 网页。检测到：'+(tab.url||tab.pendingUrl||tab.title||'地址不可读取')+'。请切换到 https:// 或 http:// 开头的网页')
             const url=new URL(tab.url)
             const granted=await chrome.permissions.request({origins:[url.protocol+'//'+url.hostname+'/*']})
             if(!granted)throw new Error('未授权当前网站，无法选择元素')
@@ -45,7 +47,7 @@ async function command(type) {
         if(type==='YUNMI_STOP')selecting=false
         status.textContent=type==='YUNMI_START'?'选择已启用：请移动鼠标到目标网页并点击元素':'操作完成'
         if(type==='YUNMI_CLEAR'){selection=null;savedId=null;output.value=''}
-    }catch(e){status.textContent='选择操作失败：'+(e.message||String(e));console.error(e)}
+    }catch(e){status.textContent='选择操作失败：'+(e.message||String(e));console.error('[Yunmi picker]',e,{tabId:targetTab?.id,url:targetTab?.url,pendingUrl:targetTab?.pendingUrl,title:targetTab?.title})}
 }
 function native(message){
     return new Promise((resolve,reject)=>{
