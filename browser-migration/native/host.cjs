@@ -89,10 +89,11 @@ async function dispatch(m,{signal,onProgress,abort}={}){
             const adapter=new ChromeAdapter()
             const controller=signal?null:new AbortController()
             const runSignal=signal||controller.signal
-            const timeout=setTimeout(()=>{abort?.();adapter.close().catch(()=>{})},15*60*1000)
+            const timeout=setTimeout(()=>{abort?.('TASK_TIMEOUT');adapter.close().catch(()=>{})},15*60*1000)
             try{
                 await adapter.start({headless:true,channel:process.env.YUNMI_NATIVE_CHANNEL??'chrome',proxy:task.proxy})
                 adapter.assetDir=path.join(root,'downloads',saved.id)
+                adapter.assetPrefix=path.join('downloads',saved.id).split(path.sep).join('/')
                 if(runSignal.aborted)throw new Error('TASK_CANCELLED')
                 const rows=await run(task.steps,adapter,'',[],{signal:runSignal,maxIterations:10000,checkData:async()=>false,onProgress})
                 if(runSignal.aborted)throw new Error('TASK_CANCELLED')
@@ -153,10 +154,10 @@ async function main(){
     process.stdin.once('end',()=>controller.abort())
     process.stdin.once('close',()=>controller.abort())
     try{
-        const result=await dispatch(message,{signal:controller.signal,abort:()=>controller.abort(),onProgress:progress=>send({ok:true,type:'progress',progress})})
+        const result=await dispatch(message,{signal:controller.signal,abort:reason=>controller.abort(reason?new Error(reason):undefined),onProgress:progress=>send({ok:true,type:'progress',progress})})
         await send({ok:true,...result})
     }catch(error){
-        if(!controller.signal.aborted)await send({ok:false,error:String(error.message||error).slice(0,500)}).catch(()=>{})
+        if(!controller.signal.aborted||controller.signal.reason?.message==='TASK_TIMEOUT')await send({ok:false,error:String(error.message||controller.signal.reason?.message||error).slice(0,500)}).catch(()=>{})
     }
 }
 main().then(()=>process.exit(0),error=>{process.stderr.write(String(error.message||error)+'\n');process.exit(1)})

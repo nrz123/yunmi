@@ -114,7 +114,7 @@ class ChromeAdapter {
     async xpaths(list){
         const valid=(list||[]).filter(Boolean)
         if(!valid.length)return []
-        const deadline=Date.now()+5000
+        const deadline=Date.now()+(this.dynamicWaitMs??15000)
         let result=[]
         do{
             result=await this.page.evaluate(list=>YunmiDOM.create().xpaths(list),valid)
@@ -140,7 +140,7 @@ class ChromeAdapter {
         const hash=crypto.createHash('sha256').update(body).digest('hex')
         const name=hash+'.'+ext
         await fs.writeFile(path.join(this.assetDir,name),body,{flag:'wx'}).catch(e=>{if(e.code!=='EEXIST')throw e})
-        return name
+        return (this.assetPrefix?this.assetPrefix+'/':'')+name
     }
     async extract(fields,scope=''){
         const selectors=(fields||[]).filter(f=>!['URL','Source','Value','Title','Time'].includes(f.type)).map(f=>scope+(f.XPath||'')).filter(Boolean)
