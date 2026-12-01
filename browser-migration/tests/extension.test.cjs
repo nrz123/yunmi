@@ -19,26 +19,31 @@ test('installed Chromium extension native messaging round trip',{skip:process.pl
         await fs.mkdir(data,{recursive:true})
         const dir=path.join(config,'chromium','NativeMessagingHosts')
         await fs.mkdir(dir,{recursive:true})
-        context=await chromium.launchPersistentContext(path.join(root,'profile'),{
+        const launch=()=>chromium.launchPersistentContext(path.join(root,'profile'),{
             channel:'chromium',headless:true,
             args:['--disable-extensions-except='+extension,'--load-extension='+extension],
-            env:{...process.env,HOME:root,XDG_CONFIG_HOME:config,YUNMI_NATIVE_DATA:data,YUNMI_NATIVE_CHANNEL:'',PLAYWRIGHT_BROWSERS_PATH:process.env.PLAYWRIGHT_BROWSERS_PATH||path.join(os.homedir(),'.cache','ms-playwright')}
+            env:{...process.env,HOME:root,XDG_CONFIG_HOME:config,CHROME_CONFIG_HOME:config,YUNMI_NATIVE_DATA:data,YUNMI_NATIVE_CHANNEL:'',PLAYWRIGHT_BROWSERS_PATH:process.env.PLAYWRIGHT_BROWSERS_PATH||path.join(os.homedir(),'.cache','ms-playwright')}
         })
+        context=await launch()
         const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker',{timeout:15000})
         const id=new URL(worker.url()).hostname,origin='chrome-extension://'+id+'/'
+        await context.close();context=null
         const launcher=path.join(root,'host')
         await fs.writeFile(launcher,'#!/bin/sh\nexec '+shellQuote(process.execPath)+' '+shellQuote(path.resolve(__dirname,'../native/host.cjs'))+' "$@"\n',{mode:0o700})
         await fs.writeFile(path.join(data,'origin.json'),JSON.stringify({origin}))
         const manifest={name:'com.yunmi.collector',description:'Integration fixture',path:launcher,type:'stdio',allowed_origins:[origin]}
         // Chromium installations look under XDG_CONFIG_HOME or HOME/.config.
-        for(const target of [dir,path.join(root,'.config','chromium','NativeMessagingHosts'),path.join(config,'google-chrome-for-testing','NativeMessagingHosts')]){
+        const homes=[config,path.join(root,'.config')]
+        for(const target of homes.flatMap(home=>['chromium','google-chrome','google-chrome-for-testing','google-chrome-unstable'].map(name=>path.join(home,name,'NativeMessagingHosts')))){
             await fs.mkdir(target,{recursive:true})
             await fs.writeFile(path.join(target,'com.yunmi.collector.json'),JSON.stringify(manifest))
         }
+        context=await launch()
         const panel=await context.newPage()
         await panel.goto(origin+'panel.html')
         await panel.locator('#ping').click()
-        await panel.waitForFunction(()=>document.querySelector('#status').textContent.startsWith('已连接'),{},{timeout:20000})
+        await panel.waitForFunction(()=>document.querySelector('#status').textContent.length>0,{},{timeout:20000})
+        assert.match(await panel.locator('#status').innerText(),/^已连接/)
         const saved=await panel.evaluate(async url=>chrome.runtime.sendNativeMessage('com.yunmi.collector',{type:'save',url,name:'Bridge fixture',selection:{absXPaths:['//h1'],relXPaths:[],useLoop:false}}),'http://127.0.0.1:'+server.address().port)
         assert.equal(saved.ok,true,JSON.stringify(saved))
         await panel.locator('#ping').click()
