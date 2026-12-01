@@ -5,3 +5,5 @@ extension/editor-bundle.js
 extension/editor-bundle.css
 
 extension/data-bundle.js
+
+extension/analysis-bundle.js
