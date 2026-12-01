@@ -67,7 +67,7 @@ class ChromeAdapter {
         const page=this.page,locator=this.locator(xpath)
         await locator.waitFor({state:'visible',timeout:15000})
         const ms=Math.min(30000,Math.max(0,Number(waitSeconds)*1000))
-        const nav=ms?page.waitForNavigation({waitUntil:'domcontentloaded',timeout:ms}).then(()=>true).catch(e=>{if(e.name==='TimeoutError'||/interrupted|closed|detached/i.test(e.message))return false;throw e}):Promise.resolve(false)
+        const nav=ms?page.waitForNavigation({waitUntil:'commit',timeout:ms}.then(()=>true).catch(e=>{if(e.name==='TimeoutError'||/interrupted|closed|detached/i.test(e.message))return false;throw e}):Promise.resolve(false)
         const popup=ms?page.context().waitForEvent('page',{timeout:ms}).catch(e=>{if(e.name==='TimeoutError')return null;throw e}):Promise.resolve(null)
         await locator.click({button,timeout:15000})
         const [navigated,newPage]=await Promise.all([nav,popup])
