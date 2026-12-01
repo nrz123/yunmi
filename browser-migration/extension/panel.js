@@ -52,21 +52,7 @@ async function command(type) {
         updateSimilar()
     }catch(e){status.textContent='选择操作失败：'+(e.message||String(e));console.error('[Yunmi picker]',e,{tabId:targetTab?.id,url:targetTab?.url,pendingUrl:targetTab?.pendingUrl,title:targetTab?.title})}
 }
-function native(message){
-    return new Promise((resolve,reject)=>{
-        const port=chrome.runtime.connectNative('com.yunmi.collector')
-        let settled=false
-        const finish=(error,result)=>{
-            if(settled)return
-            settled=true;clearTimeout(timer);try{port.disconnect()}catch{}
-            error?reject(error):resolve(result)
-        }
-        const timer=setTimeout(()=>finish(new Error('本地服务响应超时')),120000)
-        port.onMessage.addListener(result=>result?.ok?finish(null,result):finish(new Error(result?.error||'本地服务错误')))
-        port.onDisconnect.addListener(()=>finish(new Error(chrome.runtime.lastError?.message||'本地服务断开')))
-        port.postMessage(message)
-    })
-}
+const native=(message,options)=>YunmiNative.request(message,options)
 async function action(fn){
     if(busy)return
     busy=true
@@ -97,7 +83,9 @@ document.querySelector('#run').onclick=()=>action(async()=>{
     if(!savedId)throw new Error('请先保存或选择任务')
     if(!confirm('确认运行已保存任务？仅用于有权采集的网页。'))return
     status.textContent='正在独立 Chrome 中运行...'
-    const r=await native({type:'run',id:savedId});show(r);status.textContent='采集完成：'+r.count+' 条，本地结果编号 '+r.resultId
+    const r=await native({type:'run',id:savedId},{onProgress:p=>{
+        status.textContent='采集中：'+(p?.nodeName||'执行任务')+'（步骤 '+(p?.completed??0)+'）'
+    }});show(r);status.textContent='采集完成：'+r.count+' 条，本地结果编号 '+r.resultId
 })
 document.querySelector('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(output.value);status.textContent='已复制'}catch(e){status.textContent=e.message}}
 chrome.runtime.onMessage.addListener((message,sender)=>{

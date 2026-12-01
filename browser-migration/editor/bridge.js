@@ -1,17 +1,5 @@
-export function native(message,{signal,onProgress}={}){return new Promise((resolve,reject)=>{
- const port=chrome.runtime.connectNative('com.yunmi.collector');let done=false
- const finish=(error,result)=>{if(done)return;done=true;clearTimeout(timer);signal?.removeEventListener('abort',abort);try{port.disconnect()}catch{};error?reject(error):resolve(result)}
- const abort=()=>finish(Error('TASK_CANCELLED'))
- const timer=setTimeout(()=>finish(Error('本地服务响应超时')),15*60*1000)
- if(signal?.aborted){abort();return}
- signal?.addEventListener('abort',abort,{once:true})
- port.onMessage.addListener(r=>{
-  if(r?.type==='progress'){onProgress?.(r.progress);return}
-  r?.ok?finish(null,r):finish(Error(r?.error||'本地服务错误'))
- })
- port.onDisconnect.addListener(()=>finish(Error(chrome.runtime.lastError?.message||'本地服务已断开')))
- port.postMessage(message)
-})}
+import nativeClient from '../extension/native-client.js'
+export const native=(message,options)=>nativeClient.request(message,options)
 export async function pageCommand(tabId,type,args={}){
  if(!Number.isInteger(tabId))throw Error('未绑定目标网页')
  const send=()=>chrome.tabs.sendMessage(tabId,{type,...args})
