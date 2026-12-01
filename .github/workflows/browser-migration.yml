@@ -45,3 +45,36 @@ jobs:
         with:
           name: yunmi-chrome-extension
           path: browser-migration/extension/
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: browser-migration
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Playwright
+        run: npm install --no-audit --no-fund
+      - name: Install Chromium
+        run: npx playwright install chromium
+      - name: Verify Windows native host and browser migration
+        run: |
+          node --check extension/dom-core.js
+          node --check extension/content.js
+          node --check chrome-adapter.cjs
+          node --check run-task.cjs
+          node --check native/host.cjs
+          node --check native/register.cjs
+          npm run build:editor
+          set -o pipefail
+          npm test | tee results.tap
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: migration-results-windows
+          path: browser-migration/results.tap
