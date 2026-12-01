@@ -16,6 +16,17 @@ test('graph merges only equal group/value, aggregates edges, ignores missing and
  const imported=normalizeModel({name:'旧模板',nodeDataArray:JSON.stringify([{key:1,taskId,column:'columnfrom',group:3,text:'起点'},{key:2,taskId,column:'columnto',group:3,text:'终点'},{key:3,isGroup:true}]),linkDataArray:'[{"from":1,"to":2,"text":"认识"}]'})
  assert.equal(imported.nodes[0].column,'from');assert.equal(imported.nodes[0].group,'3');assert.equal(imported.links[0].from,'1')
 })
+test('cross-source merge is opt-in and links never cross source records',()=>{
+ const second=randomUUID(),otherTask=randomUUID()
+ const m={...model,sources:[id,second],nodes:[...model.nodes,{key:'c',taskId:otherTask,column:'name',text:'名称',group:'person',regs:[]},{key:'d',taskId:otherTask,column:'item',text:'商品',group:'',regs:[]}],links:[...model.links,{from:'c',to:'d',text:'购买'}]}
+ const sources=[{id,taskId,total:4,rows:[[field('from','ID-A'),field('to','B')]]},{id:second,taskId:otherTask,total:9,rows:[[field('name','A'),field('item','Book')],[field('name','A'),field('item','Book')]]}]
+ const g=buildGraph(m,sources,{offset:3,limit:2})
+ assert.equal(g.nodes.length,4)
+ assert.equal(g.nodes.find(n=>n.text==='A').count,3)
+ assert.equal(g.links.length,3);assert.equal(g.total,9);assert.equal(g.processed,3)
+ assert.equal(g.offset,3)
+ assert.throws(()=>normalizeModel({...m,links:[{from:'a',to:'d',text:'错误'}]}),/LINK_REQUIRES_SAME_TASK/)
+})
 function send(root,msg){return new Promise((resolve,reject)=>{
  const p=spawn(process.execPath,[path.join(__dirname,'../native/host.cjs'),origin],{env:{...process.env,YUNMI_NATIVE_DATA:root}})
  const chunks=[];let err='';const timer=setTimeout(()=>{p.kill();reject(Error('native timeout'))},15000)

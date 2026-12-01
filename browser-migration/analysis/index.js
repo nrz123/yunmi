@@ -60,8 +60,13 @@ function renderGraph(){
  const positions=new Map(graph.nodes.map((n,i)=>[n.id,{...n,x:90+i%cols*180,y:50+Math.floor(i/cols)*90}]))
  for(const l of graph.links){
   const a=positions.get(l.from),b=positions.get(l.to),dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy)||1
-  const ax=a.x+dx/d*24,ay=a.y+dy/d*24,bx=b.x-dx/d*24,by=b.y-dy/d*24
-  s.append(svg('line',{x1:ax,y1:ay,x2:bx,y2:by,stroke:'#71849c','stroke-width':Math.min(4,1+Math.log2(l.count)),'marker-end':'url(#arrow)'}),svg('text',{x:(ax+bx)/2,y:(ay+by)/2-4,'text-anchor':'middle',class:'edge-label'},l.text.slice(0,14)+(l.count>1?' ×'+l.count:'')))
+  // Intersect the actual node rectangle rather than drawing arrowheads
+  // inside it. Draw reverse edges on opposite sides for readability.
+  const scale=Math.min(70/Math.max(1e-9,Math.abs(dx)),19/Math.max(1e-9,Math.abs(dy)))
+  const ax=a.x+dx*scale,ay=a.y+dy*scale,bx=b.x-dx*scale,by=b.y-dy*scale
+  const reverse=graph.links.some(x=>x.from===l.to&&x.to===l.from)
+  const bend=reverse?22:0,cx=(ax+bx)/2-dy/d*bend,cy=(ay+by)/2+dx/d*bend
+  s.append(svg('path',{d:'M'+ax+' '+ay+' Q'+cx+' '+cy+' '+bx+' '+by,fill:'none',stroke:'#71849c','stroke-width':Math.min(4,1+Math.log2(l.count)),'marker-end':'url(#arrow)'}),svg('text',{x:(ax+bx+2*cx)/4,y:(ay+by+2*cy)/4-4,'text-anchor':'middle',class:'edge-label'},l.text.slice(0,14)+(l.count>1?' ×'+l.count:'')))
   const tr=el('tr');tr.append(el('td',a.text),el('td',l.text),el('td',b.text),el('td',l.count));$('edges').append(tr)
  }
  for(const n of positions.values()){
