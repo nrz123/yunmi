@@ -13,9 +13,12 @@ test('closing picker UI releases mouse interception and restores selection style
   manifest.host_permissions=['http://127.0.0.1/*']
   await fs.writeFile(mp,JSON.stringify(manifest))
   ctx=await chromium.launchPersistentContext(path.join(root,'profile'),{channel:'chromium',headless:true,args:['--disable-extensions-except='+extension,'--load-extension='+extension]})
-  const worker=ctx.serviceWorkers()[0]||await ctx.waitForEvent('serviceworker',{timeout:15000})
+  const isExtension=w=>w.url().startsWith('chrome-extension://')&&w.url().endsWith('/background.js')
+  const worker=ctx.serviceWorkers().find(isExtension)||await ctx.waitForEvent('serviceworker',{predicate:isExtension,timeout:15000})
   const tab=await ctx.newPage();await tab.goto('http://127.0.0.1:'+server.address().port)
-  const tabId=await worker.evaluate(async url=>(await chrome.tabs.query({})).find(t=>t.url===url)?.id,tab.url())
+  const probe=await ctx.newPage();await probe.goto('chrome-extension://'+new URL(worker.url()).hostname+'/editor.html')
+  const tabId=await probe.evaluate(async url=>(await chrome.tabs.query({})).find(t=>t.url===url)?.id,tab.url())
+  assert.ok(tabId);await probe.close()
   const origin='chrome-extension://'+new URL(worker.url()).hostname+'/'
   for(const type of ['editor','panel']){
    const p=await ctx.newPage();await p.goto(origin+type+'.html?tab='+tabId)

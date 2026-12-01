@@ -14,9 +14,12 @@ test('canvas clicks execute selected node immediately, repeated clicks, nested s
   manifest.host_permissions=['http://127.0.0.1/*']
   await fs.writeFile(mp,JSON.stringify(manifest))
   ctx=await chromium.launchPersistentContext(path.join(root,'profile'),{channel:'chromium',headless:true,args:['--disable-extensions-except='+extension,'--load-extension='+extension]})
-  const worker=ctx.serviceWorkers()[0]||await ctx.waitForEvent('serviceworker',{timeout:15000})
+  const isExtension=w=>w.url().startsWith('chrome-extension://')&&w.url().endsWith('/background.js')
+  const worker=ctx.serviceWorkers().find(isExtension)||await ctx.waitForEvent('serviceworker',{predicate:isExtension,timeout:15000})
   const tab=await ctx.newPage();await tab.goto(url)
-  const tabId=await worker.evaluate(async url=>(await chrome.tabs.query({})).find(t=>t.url===url)?.id,tab.url())
+  const probe=await ctx.newPage();await probe.goto('chrome-extension://'+new URL(worker.url()).hostname+'/editor.html')
+  const tabId=await probe.evaluate(async url=>(await chrome.tabs.query({})).find(t=>t.url===url)?.id,tab.url())
+  assert.ok(tabId);await probe.close()
   const p=await ctx.newPage();await p.goto('chrome-extension://'+new URL(worker.url()).hostname+'/editor.html?tab='+tabId)
   await p.waitForFunction(()=>document.querySelector('[role=status]')?.textContent==='已绑定目标网页')
   const steps=[
@@ -33,8 +36,8 @@ test('canvas clicks execute selected node immediately, repeated clicks, nested s
    {key:'wait',nodeName:'WaitAction',LoopTime:5,WaitSeconds:0,steps:[{key:'notrun',nodeName:'ClickAction',XPath:'//button[@id="hit"]'}]},
    {key:'missing',nodeName:'LoopAction',List:[{value:'//section[@id="absent"]'}],steps:[{key:'badchild',nodeName:'ClickAction',XPath:'//button[@id="hit"]'}]}
   ]
-  const [chooser]=await Promise.all([p.waitForEvent('filechooser'),p.getByRole('button',{name:'导入',exact:true}).click()])
-  await chooser.setFiles({name:'fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({name:'预览测试',step:{steps}}))})
+  await p.getByRole('button',{name:'导入',exact:true}).click()
+  await p.locator('input[type=file]').setInputFiles({name:'fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({name:'预览测试',step:{steps}}))})
   const select=key=>p.locator('[data-node-key="'+key+'"]').click()
   const status=text=>p.waitForFunction(text=>document.querySelector('[role=status]')?.textContent.includes(text),text)
   assert.equal(await p.getByLabel('点击流程节点时执行网页操作',{exact:true}).first().isChecked(),true)

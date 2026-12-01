@@ -12,6 +12,12 @@ export async function pageCommand(tabId,type,args={}){
 }
 function unwrap(r){if(!r?.ok)throw Error(r?.error||'网页未就绪');return r.value}
 export function download(data,name){const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
-export function chooseFile(){return new Promise(resolve=>{const input=document.createElement('input');input.type='file';input.accept='.json,application/json';input.onchange=async()=>{try{resolve(JSON.parse(await input.files[0].text()))}catch{resolve(null)}};input.oncancel=()=>resolve(null);input.click()})}
+export function chooseFile(){return new Promise(resolve=>{
+ const input=document.createElement('input');input.type='file';input.accept='.json,application/json';input.hidden=true
+ const finish=value=>{input.remove();resolve(value)}
+ input.onchange=async()=>{try{finish(JSON.parse(await input.files[0].text()))}catch{finish(null)}}
+ input.oncancel=()=>finish(null)
+ document.body.append(input);input.click()
+})}
 
 export function downloadBlob(blob,name){const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}

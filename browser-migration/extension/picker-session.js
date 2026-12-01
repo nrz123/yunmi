@@ -2,15 +2,18 @@
 (function(root){
 function createSession({onLost}={}){
  let port=null
- let pending=null
+ let pending=null,generation=0
  function stop(){
+  generation++
   const p=port;port=null
   if(pending){pending(Error('选择连接已关闭'));pending=null}
   try{p?.disconnect()}catch{}
  }
  async function start(tabId){
   stop()
+  const current=generation
   await chrome.scripting.executeScript({target:{tabId,frameIds:[0]},files:['dom-core.js','content.js']})
+  if(current!==generation)throw Error('选择已取消')
   return new Promise((resolve,reject)=>{
    const p=chrome.tabs.connect(tabId,{name:'yunmi-picker-v1',frameId:0})
    port=p
