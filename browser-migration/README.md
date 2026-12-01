@@ -47,3 +47,6 @@ Restart Chrome if it was already open. The native host only accepts the register
 ## Tests
 
 `npm test` runs local Chromium fixtures, DOM selection, dynamic content, action execution, cookies, nested loops, recursion, native host persistence, result paging, streamed full-result export, and extension UI. A separate live-acceptance workflow checks public demo sites with static, JavaScript-delayed, and refresh-prone pages; normal `npm test` uses local fixtures.
+
+### Repeated-element selection
+In edit mode, click two structurally similar fields in separate rows. Remaining matching fields are marked red with a dashed outline. Click any red field or the one-click similar-element button to accept the loop; selected fields turn green. Clicking another field in the accepted loop selects its matching fields in the other rows. Clear/stop restores the original inline styles. The selector keeps common class constraints at generalized positions and uses positional relative paths rather than restarting at unique descendant IDs.

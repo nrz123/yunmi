@@ -24,163 +24,176 @@ let nodeXPath = node => {
     }
     return XPath
 }
-let toXPath = XPath => {
-    let xs = []
-    let s = ''
-    XPath.forEach(x => {
-        s = x.id ? '//' + x.tagName + '[' + '@id="' + x.id + '"]' : s + '/' + x.tagName + (x.index ? '[' + x.index + ']' : '')
-    })
-    if (s) xs.push(s)
-    return xs.join('')
+// IDs are valid anchors only before a generalized (repeated) segment.
+// Relative field paths must never restart from a descendant's unique ID.
+function literal(value) {
+    const s=String(value)
+    if(!s.includes("'"))return "'"+s+"'"
+    if(!s.includes('"'))return '"'+s+'"'
+    return 'concat('+s.split("'").map(v=>"'"+v+"'").join(',"\'",')+')'
 }
+function segment(x,withClass=false){
+    let s='/'+x.tagName+(x.index?'['+x.index+']':'')
+    if(withClass&&!x.index)for(const c of x.className||[]){
+        s+='[contains(concat(" ",normalize-space(@class)," "),'+literal(' '+c+' ')+')]'
+    }
+    return s
+}
+function toXPath(path){
+    let s='', generalized=false
+    for(const x of path){
+        if(!x.index)generalized=true
+        if(x.id&&!generalized)s='//'+x.tagName+'[@id='+literal(x.id)+']'
+        else s+=segment(x,true)
+    }
+    return s
+}
+const relativeXPath=path=>path.map(x=>segment(x)).join('')
 let paused = false
 let selects = new Set()
 let similarity = new Set()
 let absXPaths = []
 let loopXPath = []
 let relXPaths = []
-let useLoop
-let equalXPath = (a, b) => {
-    if (a.length != b.length) return false
-    let equal = true
-    for (let i = 0; i < a.length; i++) {
-        if (a[i].tagName != b[i].tagName || a[i].index != b[i].index) {
-            equal = false
-            break
-        }
+let useLoop = false
+const originals=new Map()
+function paint(node,kind){
+    if(!originals.has(node))originals.set(node,node.getAttribute('style'))
+    const s=node.style
+    if(kind==='hover'){
+        s.setProperty('background-image','radial-gradient(ellipse, rgba(51, 186, 255, 0.5), rgba(71, 180, 234, 0.5))','important')
+    }else{
+        s.setProperty('background-image','none','important')
+        s.setProperty('background-color',kind==='similar'?'#FFEDED':'#E5F5E9','important')
+        s.setProperty('outline',kind==='similar'?'1px dashed #FF5050':'1px solid #00A23B','important')
     }
-    return equal
 }
-let initloop = () => {
-    loopXPath.length = 0
-    if (absXPaths[0]) {
-        let len
-        for (let j = 0; j < absXPaths[0].length; j++) {
-            let { tagName, index, id, className } = absXPaths[0][j]
-            for (let i = 0; i < absXPaths.length; i++) {
-                let XPath = absXPaths[i]
-                if (j == XPath.length) {
-                    tagName = undefined
-                    break
-                }
-                tagName = tagName == XPath[j].tagName ? tagName : undefined
-                index = index == XPath[j].index ? index : undefined
-                id = id == XPath[j].id ? id : undefined
-                className = className.filter(c => XPath[j].className.indexOf(c) > -1)
+function restore(node){
+    if(!originals.has(node))return
+    const style=originals.get(node)
+    if(style===null)node.removeAttribute('style')
+    else node.setAttribute('style',style)
+    originals.delete(node)
+}
+const equalXPath=(a,b)=>a.length===b.length&&a.every((x,i)=>x.tagName===b[i].tagName&&x.index===b[i].index)
+function initloop(){
+    loopXPath=[]
+    if(absXPaths.length<2)return
+    let len=0
+    for(let j=0;j<absXPaths[0].length;j++){
+        const parts=absXPaths.map(p=>p[j])
+        if(parts.some(x=>!x||x.tagName!==parts[0].tagName))break
+        const first=parts[0]
+        const index=parts.every(x=>x.index===first.index)?first.index:undefined
+        const id=parts.every(x=>x.id===first.id)?first.id:undefined
+        const className=first.className.filter(c=>parts.every(x=>x.className.includes(c)))
+        if(index===undefined)len=j+1
+        loopXPath.push({tagName:first.tagName,index,id,className})
+    }
+    // No repeated structural position was demonstrated.
+    loopXPath.length=len
+}
+function emitSelection(){
+    emit({
+        absXPaths:absXPaths.map(toXPath),
+        loopXPath:toXPath(loopXPath),
+        relXPaths:relXPaths.map(relativeXPath),
+        useLoop,
+        similarityCount:similarity.size
+    })
+}
+function addSelected(node){
+    selects.add(node)
+    paint(node,'selected')
+}
+function collectSimilar(){
+    for(const node of similarity)restore(node)
+    similarity.clear()
+    initloop()
+    if(!loopXPath.length)return
+    const prefix=toXPath(loopXPath)
+    for(const abs of absXPaths){
+        const rel=relativeXPath(abs.slice(loopXPath.length))
+        for(const node of getNodes(prefix+rel)){
+            if(node instanceof Element&&!selects.has(node)&&!similarity.has(node)){
+                similarity.add(node)
+                paint(node,'similar')
             }
-            if (tagName == undefined) break
-            if (index == undefined) len = j + 1
-            loopXPath.push({ tagName: tagName, index: index, id: id, className: className })
         }
-        if (len) loopXPath.length = len
     }
 }
-let stopevent = e => {
+function selectSimilar(){
+    if(!similarity.size||!loopXPath.length)return false
+    useLoop=true
+    for(const node of similarity)addSelected(node)
+    similarity.clear()
+    for(const abs of absXPaths){
+        const rel=abs.slice(loopXPath.length)
+        if(!relXPaths.some(x=>equalXPath(x,rel)))relXPaths.push(rel)
+    }
+    absXPaths=[]
+    emitSelection()
+    return true
+}
+function stopevent(e){
     e.stopPropagation()
     e.preventDefault()
     return false
 }
-let mouseover = e => {
-    if (!paused) {
-        let target = e.target
-        if (!(target instanceof Element) || target.getRootNode() !== document) return
-        if (target && !selects.has(target)) {
-            if (!similarity.has(target)) target.cssText = target.style.cssText
-            target.style.cssText = target.cssText + 'background-image: radial-gradient(ellipse, rgba(51, 186, 255, 0.5), rgba(71, 180, 234, 0.5));'
-        }
-        return stopevent(e)
-    }
+function targetOf(e){
+    const node=e.target
+    return node instanceof Element&&node.getRootNode()===document?node:null
 }
-let mouseout = e => {
-    if (!paused) {
-        let target = e.target
-        if (!(target instanceof Element) || target.getRootNode() !== document) return
-        if (target && !selects.has(target)) {
-            target.style.cssText = target.cssText + (similarity.has(target) ? 'background-color:#FFEDED;outline:1px #FF5050 dashed;' : '')
-        }
-        return stopevent(e)
-    }
+function mouseover(e){
+    if(paused)return
+    const target=targetOf(e)
+    if(!target)return
+    if(!selects.has(target)&&!similarity.has(target))paint(target,'hover')
+    return stopevent(e)
 }
-let click = e => {
-    if (!paused) {
-        let target = e.target
-        if (!(target instanceof Element) || target.getRootNode() !== document) return
-        stopevent(e)
-        if (!selects.has(target)) {
-            selects.add(target)
-            if (typeof target.cssText !== 'string') target.cssText = target.style.cssText
-            target.style.cssText = target.cssText + 'background-color:#E5F5E9;outline:1px #00A23B solid;'
-            let XPath = nodeXPath(target)
-            if (similarity.has(target)) {
-                useLoop = true
-                similarity.forEach(node => {
-                    node.style.cssText = node.cssText + 'background-color:#E5F5E9;outline:1px #00A23B solid;'
-                    selects.add(node)
-                })
-                similarity.clear()
-                let len = loopXPath.length
-                absXPaths.forEach(XPath => {
-                    XPath.splice(0, len)
-                    if (!relXPaths.find(x => equalXPath(XPath, x))) relXPaths.push(XPath)
-                })
-                absXPaths.length = 0
-            } else {
-                if (useLoop) {
-                    let isloop = XPath.length >= loopXPath.length
-                    if (isloop) {
-                        for (let i = 0; i < loopXPath.length; i++) {
-                            let xn = XPath[i]
-                            let ln = loopXPath[i]
-                            if (xn.tagName != ln.tagName || (ln.index && ln.index != xn.index) || (!ln.index && ln.className.length > 0 && ln.className.filter(x => xn.className.indexOf(x) > -1).length == 0)) {
-                                isloop = false
-                                break
-                            }
-                        }
-                    }
-                    if (isloop) {
-                        XPath.splice(0, loopXPath.length)
-                        relXPaths.push(XPath)
-                        getNodes(toXPath([...loopXPath, ...XPath])).forEach(node => {
-                            if (!selects.has(node)) {
-                                selects.add(node)
-                                node.cssText = node.style.cssText
-                                node.style.cssText = node.cssText + 'background-color:#E5F5E9;outline:1px #00A23B solid;'
-                            }
-                        })
-                    } else {
-                        absXPaths.push(XPath)
-                    }
-                } else {
-                    absXPaths.push(XPath)
-                    initloop()
-                    similarity.forEach(node => node.style.cssText = node.cssText)
-                    similarity.clear()
-                    absXPaths.forEach(abs => {
-                        let rel = abs.slice(loopXPath.length, abs.length)
-                        getNodes(toXPath([...loopXPath, ...rel])).forEach(node => {
-                            if (!selects.has(node) && !similarity.has(node)) {
-                                similarity.add(node)
-                                node.cssText = node.style.cssText
-                                node.style.cssText = node.cssText + 'background-color:#FFEDED;outline:1px #FF5050 dashed;'
-                            }
-                        })
-                    })
-                }
-            }
-            emit( { absXPaths: absXPaths.map(abs => toXPath(abs)), loopXPath: toXPath(loopXPath), relXPaths: relXPaths.map(rel => toXPath(rel)), useLoop: useLoop })
-        }
+function mouseout(e){
+    if(paused)return
+    const target=targetOf(e)
+    if(!target)return
+    if(!selects.has(target)&&!similarity.has(target))restore(target)
+    return stopevent(e)
+}
+function click(e){
+    if(paused)return
+    const target=targetOf(e)
+    if(!target)return
+    stopevent(e)
+    if(selects.has(target))return false
+    if(similarity.has(target)){
+        selectSimilar()
         return false
     }
+    const xpath=nodeXPath(target)
+    addSelected(target)
+    if(useLoop){
+        const prefix=toXPath(loopXPath)
+        const roots=getNodes(prefix)
+        const row=roots.find(n=>n===target||n.contains(target))
+        if(row){
+            const rel=xpath.slice(nodeXPath(row).length)
+            if(!relXPaths.some(x=>equalXPath(x,rel)))relXPaths.push(rel)
+            for(const node of getNodes(prefix+relativeXPath(rel)))if(node instanceof Element)addSelected(node)
+        }else absXPaths.push(xpath)
+    }else{
+        absXPaths.push(xpath)
+        collectSimilar()
+    }
+    emitSelection()
+    return false
 }
-let clear = () => {
-    selects.forEach(x => x.style.cssText = x.cssText)
+function clear(){
+    for(const node of originals.keys())restore(node)
     selects.clear()
-    similarity.forEach(x => x.style.cssText = x.cssText)
     similarity.clear()
-    absXPaths.length = 0
-    loopXPath.length = 0
-    relXPaths.length = 0
-    useLoop = undefined
+    absXPaths=[]
+    loopXPath=[]
+    relXPaths=[]
+    useLoop=false
 }
 let setListener = document => {
     document.removeEventListener('mouseover', mouseover, true)
@@ -270,7 +283,7 @@ function operate(xpath, events) {
     } finally {paused=false}
 }
 return {getNodes,nodeXPath,toXPath,xpaths,extract,edit,operate,
-    start:()=>setListener(document),stop:()=>clearListener(document),clear}
+    start:()=>setListener(document),stop:()=>clearListener(document),clear,selectSimilar}
 }
 global.YunmiDOM = Object.freeze({create})
 })(globalThis)

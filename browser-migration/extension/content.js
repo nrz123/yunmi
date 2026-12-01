@@ -10,6 +10,7 @@
     case 'YUNMI_START':picker.start();break
     case 'YUNMI_STOP':picker.stop();break
     case 'YUNMI_CLEAR':picker.clear();break
+    case 'YUNMI_SELECT_SIMILAR':value=picker.selectSimilar();if(!value)throw Error('没有待选中的相似元素');break
     case 'YUNMI_XPATHS':value=picker.xpaths(m.list);break
     case 'YUNMI_EXTRACT':value=picker.extract(m.fields,m.scope||'');break
     case 'YUNMI_EDIT':value=picker.edit(m.list,m.xpath);if(!value)throw Error('元素不存在');break

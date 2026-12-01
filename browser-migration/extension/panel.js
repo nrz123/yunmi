@@ -4,6 +4,8 @@ let targetTab
 const output=document.querySelector('#output')
 const status=document.querySelector('#status')
 const tasks=document.querySelector('#tasks')
+const similar=document.querySelector('#similar')
+const updateSimilar=()=>{similar.disabled=busy||!selecting||!selection?.similarityCount;similar.textContent=selection?.similarityCount?'一键选中相似元素（'+selection.similarityCount+'）':'一键选中相似元素'}
 const show=x=>{output.value=JSON.stringify(x,null,2)}
 async function target(){
     return boundTab?chrome.tabs.get(boundTab):(await chrome.tabs.query({active:true,lastFocusedWindow:true}))[0]
@@ -18,7 +20,7 @@ chrome.tabs.onUpdated.addListener((id,change)=>{
     if(id===targetTab?.id)refreshTarget()
     if(id===tabId&&(change.status==='loading'||change.url)){
         selecting=false;selection=null;documentId=null;output.value=''
-        status.textContent='网页已变化，请重新点击开始选择'
+        status.textContent='网页已变化，请重新点击开始选择';updateSimilar()
     }
 })
 async function command(type) {
@@ -47,6 +49,7 @@ async function command(type) {
         if(type==='YUNMI_STOP')selecting=false
         status.textContent=type==='YUNMI_START'?'选择已启用：请移动鼠标到目标网页并点击元素':'操作完成'
         if(type==='YUNMI_CLEAR'){selection=null;savedId=null;output.value=''}
+        updateSimilar()
     }catch(e){status.textContent='选择操作失败：'+(e.message||String(e));console.error('[Yunmi picker]',e,{tabId:targetTab?.id,url:targetTab?.url,pendingUrl:targetTab?.pendingUrl,title:targetTab?.title})}
 }
 function native(message){
@@ -69,7 +72,7 @@ async function action(fn){
     busy=true
     for(const button of document.querySelectorAll('button'))button.disabled=true
     try{await fn()}catch(e){status.textContent=e.message}
-    finally{busy=false;for(const button of document.querySelectorAll('button'))button.disabled=false}
+    finally{busy=false;for(const button of document.querySelectorAll('button'))button.disabled=false;updateSimilar()}
 }
 function draft(){return YunmiTasks.makeTask(pageUrl,selection,document.querySelector('#name').value)}
 async function list(){
@@ -81,6 +84,7 @@ async function list(){
 document.querySelector('#start').onclick=()=>command('YUNMI_START')
 document.querySelector('#stop').onclick=()=>command('YUNMI_STOP')
 document.querySelector('#clear').onclick=()=>command('YUNMI_CLEAR')
+similar.onclick=()=>command('YUNMI_SELECT_SIMILAR')
 document.querySelector('#preview').onclick=()=>action(async()=>{show(draft());status.textContent='任务预览'})
 document.querySelector('#ping').onclick=()=>action(async()=>{const r=await native({type:'ping'});status.textContent='已连接 '+r.version;await list()})
 document.querySelector('#save').onclick=()=>action(async()=>{
@@ -98,7 +102,7 @@ document.querySelector('#run').onclick=()=>action(async()=>{
 document.querySelector('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(output.value);status.textContent='已复制'}catch(e){status.textContent=e.message}}
 chrome.runtime.onMessage.addListener((message,sender)=>{
     if(!busy&&selecting&&sender.id===chrome.runtime.id&&sender.tab?.id===tabId&&sender.frameId===0&&message.type==='YUNMI_SELECTION'&&(documentId?sender.documentId===documentId:sender.url===pageUrl)){
-        selection=message.data;savedId=null;tasks.value='';show(selection);status.textContent='已选择元素，可以生成采集任务'
+        selection=message.data;savedId=null;tasks.value='';show(selection);status.textContent='已选择元素，可以生成采集任务';updateSimilar()
     }
 })
 
