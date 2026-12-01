@@ -16,11 +16,7 @@
     case 'YUNMI_OPERATE':value=picker.operate(m.xpath,m.events);if(!value)throw Error('元素不存在');break
     case 'YUNMI_SCROLL':window.scrollBy(0,document.documentElement.clientHeight);break
     case 'YUNMI_FILL':{
-      const n=picker.getNodes(m.xpath)[0];if(!n||!['INPUT','TEXTAREA'].includes(n.tagName))throw Error('请选择输入框')
-      if(n.type==='file'||n.type==='password')throw Error('不支持预览文件或密码输入')
-      if(m.enter)throw Error('回车提交请在独立执行器运行，或手动在页面操作')
-      n.focus();n.value=String(m.value);n.dispatchEvent(new Event('input',{bubbles:true}));n.dispatchEvent(new Event('change',{bubbles:true}))
-      value=true;break
+      value=picker.fill(m.xpath,m.value,Boolean(m.enter));break
     }
     default:return
    }

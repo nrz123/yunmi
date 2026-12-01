@@ -37,7 +37,7 @@ async function storeAssets(rows,taskId){
     return count
 }
 function parseTask(step){return typeof step==='string'?JSON.parse(step):step}
-async function dispatch(m,{signal,onProgress}={}){
+async function dispatch(m,{signal,onProgress,abort}={}){
     if(!m||typeof m!=='object')throw new Error('INVALID_MESSAGE')
     switch(m.type){
         case 'ping':return {version:'0.4.0'}
@@ -88,7 +88,7 @@ async function dispatch(m,{signal,onProgress}={}){
             const adapter=new ChromeAdapter()
             const controller=signal?null:new AbortController()
             const runSignal=signal||controller.signal
-            const timeout=setTimeout(()=>{controller?.abort();if(!signal)adapter.close().catch(()=>{})},15*60*1000)
+            const timeout=setTimeout(()=>{abort?.();adapter.close().catch(()=>{})},15*60*1000)
             try{
                 await adapter.start({headless:true,channel:process.env.YUNMI_NATIVE_CHANNEL??'chrome',proxy:task.proxy})
                 if(runSignal.aborted)throw new Error('TASK_CANCELLED')
@@ -114,20 +114,27 @@ async function dispatch(m,{signal,onProgress}={}){
         default:throw new Error('UNKNOWN_COMMAND')
     }
 }
-async function readMessage(){
-    let buffer=Buffer.alloc(0)
-    for await(const chunk of process.stdin){
-        buffer=Buffer.concat([buffer,chunk])
-        if(buffer.length>MAX+4)throw new Error('MESSAGE_TOO_LARGE')
-        if(buffer.length<4)continue
-        const length=buffer.readUInt32LE(0)
-        if(length===0||length>MAX)throw new Error('INVALID_LENGTH')
-        if(buffer.length>=length+4){
-            if(buffer.length!==length+4)throw new Error('MULTIPLE_MESSAGES_NOT_SUPPORTED')
-            return JSON.parse(buffer.subarray(4).toString('utf8'))
+function readMessage(){
+    return new Promise((resolve,reject)=>{
+        let buffer=Buffer.alloc(0)
+        const onData=chunk=>{
+            buffer=Buffer.concat([buffer,chunk])
+            if(buffer.length>MAX+4){cleanup();reject(new Error('MESSAGE_TOO_LARGE'));return}
+            if(buffer.length<4)return
+            const length=buffer.readUInt32LE(0)
+            if(length===0||length>MAX){cleanup();reject(new Error('INVALID_LENGTH'));return}
+            if(buffer.length>=length+4){
+                if(buffer.length!==length+4){cleanup();reject(new Error('MULTIPLE_MESSAGES_NOT_SUPPORTED'));return}
+                cleanup()
+                try{resolve(JSON.parse(buffer.subarray(4).toString('utf8')))}catch(e){reject(e)}
+            }
         }
-    }
-    throw new Error('INCOMPLETE_MESSAGE')
+        const onError=error=>{cleanup();reject(error)}
+        const cleanup=()=>{process.stdin.off('data',onData);process.stdin.off('error',onError)}
+        process.stdin.on('data',onData)
+        process.stdin.on('error',onError)
+        process.stdin.resume()
+    })
 }
 function send(data){
     const body=Buffer.from(JSON.stringify(data))
@@ -144,7 +151,7 @@ async function main(){
     process.stdin.once('end',()=>controller.abort())
     process.stdin.once('close',()=>controller.abort())
     try{
-        const result=await dispatch(message,{signal:controller.signal,onProgress:progress=>send({ok:true,type:'progress',progress})})
+        const result=await dispatch(message,{signal:controller.signal,abort:()=>controller.abort(),onProgress:progress=>send({ok:true,type:'progress',progress})})
         await send({ok:true,...result})
     }catch(error){
         if(!controller.signal.aborted)await send({ok:false,error:String(error.message||error).slice(0,500)}).catch(()=>{})

@@ -1,8 +1,14 @@
-export function native(message){return new Promise((resolve,reject)=>{
+export function native(message,{signal,onProgress}={}){return new Promise((resolve,reject)=>{
  const port=chrome.runtime.connectNative('com.yunmi.collector');let done=false
- const finish=(e,r)=>{if(done)return;done=true;clearTimeout(timer);try{port.disconnect()}catch{};e?reject(e):resolve(r)}
- const timer=setTimeout(()=>finish(Error('本地服务响应超时')),120000)
- port.onMessage.addListener(r=>r?.ok?finish(null,r):finish(Error(r?.error||'本地服务错误')))
+ const finish=(error,result)=>{if(done)return;done=true;clearTimeout(timer);signal?.removeEventListener('abort',abort);try{port.disconnect()}catch{};error?reject(error):resolve(result)}
+ const abort=()=>finish(Error('TASK_CANCELLED'))
+ const timer=setTimeout(()=>finish(Error('本地服务响应超时')),15*60*1000)
+ if(signal?.aborted){abort();return}
+ signal?.addEventListener('abort',abort,{once:true})
+ port.onMessage.addListener(r=>{
+  if(r?.type==='progress'){onProgress?.(r.progress);return}
+  r?.ok?finish(null,r):finish(Error(r?.error||'本地服务错误'))
+ })
  port.onDisconnect.addListener(()=>finish(Error(chrome.runtime.lastError?.message||'本地服务已断开')))
  port.postMessage(message)
 })}
