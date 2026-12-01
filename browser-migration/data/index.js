@@ -15,6 +15,7 @@ function updateButtons(){
  for(const input of document.querySelectorAll('#tbody input,#tbody button,#editSave'))input.disabled=state.busy
  for(const id of ['refresh','csv','xlsx','json','delete','deleteResult','prev','next','selectPage','search','field','scope'])$(id).disabled=state.busy||!has
  $('delete').disabled=state.busy||!state.selected.size
+ $('analyze').disabled=state.busy||!has
  $('openMedia').disabled=state.busy||!has||!state.result.rows.some(row=>row.some(f=>f.asset))
  $('historyPrev').disabled=state.busy||state.historyOffset===0
  $('historyNext').disabled=state.busy||state.historyOffset+historySize>=state.historyTotal
@@ -109,6 +110,7 @@ async function mutate(operation,args){
 function download(blob,name){const url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000)}
 function exportRows(){return $('scope').value==='filtered'?filtered().map(x=>x.row):state.result.rows}
 function filename(ext){return 'yunmi-'+state.result.id+'.'+ext}
+$('analyze').onclick=()=>{if(state.result)chrome.tabs.create({url:chrome.runtime.getURL('analysis.html')+'?id='+encodeURIComponent(state.result.id)}).catch(e=>status(e.message,true))}
 $('reload').onclick=()=>action(history)
 $('historyPrev').onclick=()=>action(async()=>{state.historyOffset=Math.max(0,state.historyOffset-historySize);await history()})
 $('historyNext').onclick=()=>action(async()=>{state.historyOffset+=historySize;await history()})

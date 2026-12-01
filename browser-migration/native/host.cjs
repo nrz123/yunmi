@@ -61,6 +61,7 @@ async function storeAssets(rows,taskId){
 function parseTask(step){return typeof step==='string'?JSON.parse(step):step}
 async function dispatch(m,{signal,onProgress,abort}={}){
     if(!m||typeof m!=='object')throw new Error('INVALID_MESSAGE')
+    if(['analysisList','analysisLoad','analysisSave','analysisDelete','analysisColumns','analysisGraph'].includes(m.type))return require('./analysis.cjs').analysis(root,m,{signal})
     switch(m.type){
         case 'ping':return {version:'0.4.0'}
         case 'save':{

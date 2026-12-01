@@ -8,7 +8,7 @@
 | task.js, taskPage.js, data.js | Local task create/load/save/rename/copy/delete/search/paged list/import/export and run in editor; result history by task; old Electron IndexedDB is separate, not automatically imported |
 | dataShow.js | Complete per-run data table, search/filter, edit/delete, Excel/CSV/JSON, media path shown; combined per-task history view and clickable local media preview not yet ported |
 | login.js, cloud.js, manage.js, cloudDataShow.js | Not ported; requires authenticated API client and actual server/worker integration |
-| dataAnalysis.js, createAnalysis.js, showAnalysis.js, model.js | Not ported: graph templates, field groups, relation visualization and persistence |
+| dataAnalysis.js, createAnalysis.js, showAnalysis.js, model.js | Local graph templates, field groups, regex, SVG relation visualization and persistence implemented in 0.3.20; cloud sources and full-graph layout remain pending |
 | webList.js, addWeb.js, createWeb.js, webPage.js, dataSelect.js | Not ported: HTML templates, placeholders, directory/filter configuration, publishing/querying |
 | home.js | Workflow editor default; native tab model instead of original Electron pane manager |
 ## Intentional differences
