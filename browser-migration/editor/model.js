@@ -34,11 +34,11 @@ export function operation(selection,type,value,header){
  const {absXPaths=[],relXPaths=[],loopXPath,useLoop}=selection||{}
  const paths=useLoop?relXPaths:absXPaths
  if(!paths.length)throw Error('请选择元素')
- if(type!=='extract'&&paths.length!==1)throw Error('请只选择一个元素')
+ if(!['extract','video'].includes(type)&&paths.length!==1)throw Error('请只选择一个元素')
  if(useLoop&&['branch','text','repeat'].includes(type))throw Error('此操作需要单个绝对定位元素')
  if(useLoop&&absXPaths.length)throw Error('请分别添加全局字段和循环字段')
  let selected
- if(type==='extract')selected=newNode('ExtractDataAction',{List:paths.map(XPath=>({key:key(),name:header(),type:'Text',XPath}))})
+ if(['extract','video'].includes(type))selected=newNode('ExtractDataAction',{List:paths.map(XPath=>({key:key(),name:header(),type:type==='video'?'VIDEO':'Text',XPath}))})
  else if(type==='text')selected=newNode('EnterTextAction',{XPath:paths[0],List:[{value}]})
  else if(type==='branch')selected=newNode('BranchAction',{XPath:paths[0]})
  else if(['click','repeat'].includes(type))selected=newNode('ClickAction',{XPath:paths[0]})

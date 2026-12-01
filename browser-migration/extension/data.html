@@ -2,7 +2,7 @@
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>云觅 · 采集数据管理</title><link rel="stylesheet" href="data.css"></head><body>
 <header><h1>采集数据管理</h1><p>查看、检索、编辑、删除和导出本地采集结果</p></header>
 <main><section class="toolbar"><label for="history">历史任务</label><select id="history"><option value="">选择历史采集结果</option></select><button id="reload">刷新历史</button><button id="historyPrev">上一批</button><button id="historyNext">下一批</button><span id="historyCount"></span></section>
-<section class="info"><strong id="resultInfo">尚未选择结果</strong><small id="media"></small><div class="toolbar" style="margin:0"><button class="danger" id="deleteResult" disabled>删除整次采集结果</button></div></section>
+<section class="info"><strong id="resultInfo">尚未选择结果</strong><small id="media"></small><div class="toolbar" style="margin:0"><button id="openMedia" disabled>打开媒体文件夹</button><button class="danger" id="deleteResult" disabled>删除整次采集结果</button></div></section>
 <section class="toolbar"><input id="search" placeholder="搜索采集数据" aria-label="搜索采集数据"><select id="field" aria-label="筛选字段"><option value="">所有字段</option></select><button id="refresh">刷新数据</button><button id="selectPage">全选 / 取消本页</button><button class="danger" id="delete">删除选中行</button><span id="stats"></span></section>
 <section class="toolbar"><select id="scope" aria-label="导出范围"><option value="all">导出全部</option><option value="filtered">导出筛选结果</option></select><button id="xlsx">导出 Excel</button><button id="csv">导出 CSV</button><button id="json">导出 JSON</button></section>
 <p id="status" role="status"></p><div class="table-wrap"><table><thead id="thead"></thead><tbody id="tbody"></tbody></table><p id="empty">暂无匹配数据</p></div>

@@ -133,21 +133,64 @@ class ChromeAdapter {
     }
     async downloadMedia(value){
         const url=new URL(value)
-        if(!['http:','https:'].includes(url.protocol)||url.username||url.password)throw new Error('INVALID_MEDIA_URL')
-        if(!this.assetDir)throw new Error('MEDIA_OUTPUT_NOT_CONFIGURED')
-        const response=await this.context.request.get(url.href,{timeout:60000,headers:{referer:this.page.url()}})
-        if(!response.ok())throw new Error('MEDIA_HTTP_'+response.status())
-        const type=(response.headers()['content-type']||'').split(';')[0].toLowerCase()
-        if(!/^(video|audio)\//.test(type))throw new Error('NOT_MEDIA_CONTENT')
-        const body=await response.body()
-        if(body.length>100*1024*1024)throw new Error('MEDIA_TOO_LARGE')
+        if(!['http:','https:','blob:'].includes(url.protocol)||url.username||url.password)throw Error('INVALID_MEDIA_URL')
+        if(!this.assetDir)throw Error('MEDIA_OUTPUT_NOT_CONFIGURED')
+        const max=100*1024*1024,blobMax=20*1024*1024
+        let body,type
+        if(url.protocol==='blob:'){
+            // Only ordinary Blob/File URLs accessible through the document's
+            // normal fetch API. Never intercept MediaSource or encrypted streams.
+            const data=await this.page.evaluate(async({url,limit})=>{
+                let res
+                try{res=await fetch(url)}catch{throw Error('BLOB_NOT_DOWNLOADABLE')}
+                if(!res.ok)throw Error('BLOB_NOT_DOWNLOADABLE')
+                const blob=await res.blob()
+                if(blob.size>limit)throw Error('MEDIA_TOO_LARGE')
+                if(!blob.size)throw Error('EMPTY_MEDIA')
+                const encoded=await new Promise((resolve,reject)=>{
+                    const reader=new FileReader()
+                    reader.onload=()=>resolve(String(reader.result).split(',')[1])
+                    reader.onerror=()=>reject(Error('BLOB_READ_FAILED'))
+                    reader.readAsDataURL(blob)
+                })
+                return {type:blob.type,encoded}
+            },{url:url.href,limit:blobMax})
+            body=Buffer.from(data.encoded,'base64');type=data.type
+        }else{
+            if(/\.(m3u8|mpd)$/i.test(url.pathname))throw Error('STREAM_MANIFEST_NOT_SUPPORTED')
+            const response=await this.context.request.get(url.href,{timeout:60000,headers:{referer:this.page.url()}})
+            try{
+                if(!response.ok())throw Error('MEDIA_HTTP_'+response.status())
+                if(response.status()===206)throw Error('PARTIAL_MEDIA_RESPONSE')
+                const headers=response.headers()
+                if(Number(headers['content-length'])>max)throw Error('MEDIA_TOO_LARGE')
+                type=(headers['content-type']||'').split(';')[0].trim().toLowerCase()
+                if(/mpegurl|dash\+xml/.test(type))throw Error('STREAM_MANIFEST_NOT_SUPPORTED')
+                if(type&&!/^(video|audio)\//.test(type)&&type!=='application/octet-stream')throw Error('NOT_MEDIA_CONTENT')
+                body=await response.body()
+            }finally{await response.dispose().catch(()=>{})}
+        }
+        if(!body.length)throw Error('EMPTY_MEDIA')
+        if(body.length>max)throw Error('MEDIA_TOO_LARGE')
+        type=String(type||'').split(';')[0].trim().toLowerCase()
+        // A downloadable file may be served as application/octet-stream.
+        // Recognize common container signatures, not just file extensions.
+        if(!type||type==='application/octet-stream'){
+            if(body.length>=12&&body.subarray(4,8).toString()==='ftyp')type='video/mp4'
+            else if(body.subarray(0,4).equals(Buffer.from([0x1a,0x45,0xdf,0xa3])))type='video/webm'
+            else if(body.subarray(0,4).toString()==='OggS')type='video/ogg'
+            else throw Error('NOT_MEDIA_CONTENT')
+        }
+        if(!/^(video|audio)\//.test(type))throw Error('NOT_MEDIA_CONTENT')
         const crypto=require('node:crypto'),fs=require('node:fs/promises')
         await fs.mkdir(this.assetDir,{recursive:true,mode:0o700})
-        const ext=({ 'video/mp4':'mp4','video/webm':'webm','video/ogg':'ogv','audio/mpeg':'mp3','audio/mp4':'m4a','audio/ogg':'ogg','audio/wav':'wav' })[type]||(path.extname(url.pathname).slice(1).match(/^[a-z0-9]{1,8}$/i)?.[0])||'bin'
-        const hash=crypto.createHash('sha256').update(body).digest('hex')
-        const name=hash+'.'+ext
-        await fs.writeFile(path.join(this.assetDir,name),body,{flag:'wx'}).catch(e=>{if(e.code!=='EEXIST')throw e})
-        return (this.assetPrefix?this.assetPrefix+'/':'')+name
+        const ext=({'video/mp4':'mp4','video/webm':'webm','video/ogg':'ogv','video/quicktime':'mov','video/x-matroska':'mkv','video/x-msvideo':'avi','audio/mpeg':'mp3','audio/mp4':'m4a','audio/ogg':'ogg','audio/webm':'webm','audio/wav':'wav'})[type]
+        if(!ext)throw Error('UNSUPPORTED_MEDIA_TYPE')
+        const hash=crypto.createHash('sha256').update(body).digest('hex'),name=hash+'.'+ext
+        const destination=path.join(this.assetDir,name),tmp=destination+'.'+crypto.randomUUID()+'.tmp'
+        try{await fs.writeFile(tmp,body,{mode:0o600,flag:'wx'});await fs.rename(tmp,destination)}
+        finally{await fs.rm(tmp,{force:true})}
+        return {value:(this.assetPrefix?this.assetPrefix+'/':'')+name,mediaType:type,mediaBytes:body.length}
     }
     async extract(fields,scope=''){
         const selectors=(fields||[]).filter(f=>!['URL','Source','Value','Title','Time'].includes(f.type)).map(f=>scope+(f.XPath||'')).filter(Boolean)
@@ -159,7 +202,13 @@ class ChromeAdapter {
                 await this.page.waitForTimeout(200)
             }while(!this.page.isClosed())
         }
-        return this.page.evaluate(({fields,scope})=>YunmiDOM.create().extract(fields,scope),{fields,scope})
+        let records=await this.page.evaluate(({fields,scope})=>YunmiDOM.create().extract(fields,scope),{fields,scope})
+        const deadline=Date.now()+(this.dynamicWaitMs??15000)
+        while(records.some(f=>f.type==='VIDEO'&&f.status==='media_not_ready')&&Date.now()<deadline){
+            await this.page.waitForTimeout(200)
+            records=await this.page.evaluate(({fields,scope})=>YunmiDOM.create().extract(fields,scope),{fields,scope})
+        }
+        return records
     }
     async close(){await this.browser?.close()}
 }

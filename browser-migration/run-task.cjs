@@ -134,11 +134,20 @@ class Workflow {
             case 'ExtractDataAction':{
                 const records=await a.extract(step.List||[],state.scope)
                 for(const field of records){
-                    if(field.type==='VIDEO'&&(String(field.value||'').startsWith('http://')||String(field.value||'').startsWith('https://'))&&a.downloadMedia){try{field.value=await a.downloadMedia(field.value);field.asset=true}catch(error){field.mediaError=String(error.message||error)}}
+                    if(field.type==='VIDEO'){
+                        if(field.status==='ok'&&/^(https?:|blob:)/i.test(String(field.value||''))){
+                            try{
+                                const downloaded=await a.downloadMedia(field.value)
+                                Object.assign(field,downloaded,{asset:true,status:'ok'})
+                            }catch(error){field.status='media_error';field.mediaError=String(error.message||error).slice(0,300)}
+                        }else if(field.status!=='ok'){
+                            field.mediaError=field.status==='media_not_ready'?'MEDIA_NOT_READY':field.status==='unsupported_media'?'UNSUPPORTED_MEDIA':field.error||field.status
+                        }
+                    }
                     let value=String(field.value??'')
-                    for(const reg of field.regs||[]){try{value=value.replace(new RegExp(reg.source||'','img'),reg.target||'')}catch{}}
+                    for(const reg of field.asset?[]:field.regs||[]){try{value=value.replace(new RegExp(reg.source||'','img'),reg.target||'')}catch{}}
                     field.value=value
-                    if(field.out){
+                    if(field.out&&field.status!=='media_error'&&!field.asset&&(!field.status||field.status==='ok')){
                         const target=this.nodes.get(field.out)
                         if(!target||!['NavigateAction','EnterTextAction'].includes(target.nodeName))throw new Error('INVALID_RECURSION_TARGET')
                         const max=Number(target.MaxRec||0)

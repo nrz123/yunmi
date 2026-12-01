@@ -65,3 +65,6 @@ The full editor remembers editing intent across navigation within the same autho
 
 ## Delete complete collection results (0.3.12)
 In the data manager, choose a historical result and click 删除整次采集结果. After confirmation, the complete result JSON is permanently deleted, independently of filters or selected rows. The original task, other runs and shared media files are retained. The deletion uses the same revision check and lock as row edits. Export a backup first if needed.
+
+## Video collection (0.3.13)
+In editing mode select a video, source element or wrapper containing a video and click 采集视频, or set an extraction field to 抓取视频. Running the task saves ordinary downloadable video/audio files by content hash in Downloads/Yunmi/<task-id>. Common direct formats, normal HTTP redirects and ordinary document-accessible Blob files are supported; direct files are limited to 100 MiB, ordinary Blobs to 20 MiB. The result marks failed fields and the data manager can open the media folder. No MediaSource interception, protected stream capture, HLS/DASH reconstruction or DRM bypass. Download limits are checked after Playwright receives a direct HTTP response, not a hard network-memory cap. Videos requiring a separate browser login need authorized cookies configured in the task.

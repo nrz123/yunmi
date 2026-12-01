@@ -15,6 +15,7 @@ function updateButtons(){
  for(const input of document.querySelectorAll('#tbody input,#tbody button,#editSave'))input.disabled=state.busy
  for(const id of ['refresh','csv','xlsx','json','delete','deleteResult','prev','next','selectPage','search','field','scope'])$(id).disabled=state.busy||!has
  $('delete').disabled=state.busy||!state.selected.size
+ $('openMedia').disabled=state.busy||!has||!state.result.rows.some(row=>row.some(f=>f.asset))
  $('historyPrev').disabled=state.busy||state.historyOffset===0
  $('historyNext').disabled=state.busy||state.historyOffset+historySize>=state.historyTotal
  $('reload').disabled=state.busy
@@ -83,6 +84,8 @@ function render(){
   for(const col of state.cols){
    const f=fieldIndex(row,col),value=cell(row,col),cellTd=el('td')
    const text=el('div',value||'');text.className='cell';text.title=value.slice(0,1000);cellTd.append(text)
+   if(f>=0&&row[f].asset){cellTd.append(el('small','已保存媒体'+(row[f].mediaBytes?' · '+Math.round(row[f].mediaBytes/1024)+' KB':'')))}
+   if(f>=0&&row[f].mediaError){const error=el('small','视频采集失败：'+row[f].mediaError);error.className='error';cellTd.append(error)}
    if(f>=0){const edit=button('编辑',()=>openEdit(index,f,col.label));edit.className='cell-edit';edit.setAttribute('aria-label','编辑第 '+(index+1)+' 行 '+col.label);cellTd.append(edit)}
    tr.append(cellTd)
   }
@@ -115,6 +118,7 @@ $('search').oninput=$('field').onchange=()=>{state.page=0;state.selected.clear()
 $('prev').onclick=()=>{state.page--;render()}
 $('next').onclick=()=>{state.page++;render()}
 $('selectPage').onclick=()=>{const visible=filtered().slice(state.page*size,(state.page+1)*size);const all=visible.every(x=>state.selected.has(x.index));for(const x of visible)all?state.selected.delete(x.index):state.selected.add(x.index);render()}
+$('openMedia').onclick=()=>action(async()=>{if(!state.result)return;await native({type:'openMediaFolder',id:state.result.id});status('已请求打开媒体文件夹')})
 $('deleteResult').onclick=()=>action(async()=>{
  if(!state.result)return
  const {id,rows,taskName,createdAt}=state.result

@@ -28,7 +28,7 @@ const summary=rows=>{
     for(const row of rows.slice(0,10)){
         const fields=[]
         for(const field of row.slice(0,32)){
-            const item={name:String(field.name||field.key||'').slice(0,80),value:String(field.value??'').slice(0,200)}
+            const item={name:String(field.name||field.key||'').slice(0,80),value:String(field.value??'').slice(0,200),...(field.asset?{asset:true}:{}),...(field.mediaError?{mediaError:String(field.mediaError).slice(0,200)}:{})}
             budget-=Buffer.byteLength(JSON.stringify(item))+2
             if(budget<0)break
             fields.push(item)
@@ -37,7 +37,7 @@ const summary=rows=>{
         preview.push(fields)
         if(budget<0)break
     }
-    return {count:rows.length,preview}
+    return {count:rows.length,preview,mediaFailures:rows.reduce((n,row)=>n+row.filter(f=>f.mediaError).length,0)}
 }
 async function storeAssets(rows,taskId){
     const dir=path.join(os.homedir(),'Downloads','Yunmi',taskId)
@@ -205,7 +205,7 @@ async function dispatch(m,{signal,onProgress,abort}={}){
                     if(!Number.isSafeInteger(m.row)||m.row<0||m.row>=result.rows.length||!Number.isSafeInteger(m.field)||m.field<0||m.field>=result.rows[m.row].length||typeof m.value!=='string'||m.value.length>100000)throw Error('INVALID_EDIT')
                     const field=result.rows[m.row][m.field]
                     field.value=m.value
-                    delete field.asset;delete field.mediaError;field.status='edited'
+                    delete field.asset;delete field.mediaError;delete field.mediaType;delete field.mediaBytes;field.status='edited'
                 }else if(m.operation==='deleteRows'){
                     if(!Array.isArray(m.indices)||!m.indices.length||m.indices.length>10000||m.indices.some(i=>!Number.isSafeInteger(i)||i<0||i>=result.rows.length))throw Error('INVALID_ROWS')
                     const indices=new Set(m.indices)
@@ -218,6 +218,20 @@ async function dispatch(m,{signal,onProgress,abort}={}){
                 await write(m.id,'-result',result)
                 return {revision:crypto.createHash('sha256').update(body).digest('hex'),count:result.rows.length,updatedAt:result.updatedAt}
             }finally{await handle.close();await fs.rm(lock,{force:true})}
+        }
+        case 'openMediaFolder':{
+            const result=await read(m.id,'-result')
+            if(!idOk(result.taskId))throw Error('INVALID_ID')
+            const folder=path.join(os.homedir(),'Downloads','Yunmi',result.taskId)
+            if(!(await fs.stat(folder).catch(()=>null))?.isDirectory())throw Error('MEDIA_FOLDER_NOT_FOUND')
+            // Explicit user action; no shell expansion or arbitrary path input.
+            const {spawn}=require('node:child_process')
+            const executable=process.platform==='win32'?'explorer.exe':process.platform==='darwin'?'open':'xdg-open'
+            await new Promise((resolve,reject)=>{
+                const child=spawn(executable,[folder],{shell:false,stdio:'ignore',detached:true})
+                child.once('error',reject);child.once('spawn',()=>{child.unref();resolve()})
+            })
+            return {opened:true}
         }
         case 'result':{
             const result=await read(m.id,'-result')

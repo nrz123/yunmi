@@ -287,9 +287,12 @@ function extract(fields, scope = '') {
                         case 'VIDEO': {
                             if (node.tagName === 'IMG') value = image(node)
                             else {
-                                const src = node.currentSrc || node.src || node.querySelector('source')?.src || ''
-                                if (/^https?:/.test(src)) value = src
-                                else status = 'unsupported_media'
+                                const media = node.matches('video,audio')?node:node.closest('video,audio')||node.querySelector('video,audio')
+                                if(media?.mediaKeys||media?.srcObject){status='unsupported_media';break}
+                                const source=node.matches('source')?node:null
+                                const src=source?.src||media?.currentSrc||media?.src||media?.querySelector('source[src]')?.src||''
+                                if (/^(https?:|blob:)/i.test(src)) value = src
+                                else status = src?'unsupported_media':'media_not_ready'
                             }
                             break
                         }
