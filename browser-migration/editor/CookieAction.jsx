@@ -19,7 +19,7 @@ class CookieAction extends React.Component {
                             this.props.s.Slice = e.target.checked
                             this.setState({})
                         }}>集群并行采集</Checkbox><br />
-                        <Checkbox checked={this.props.s.Clear} onChange={e => {
+                        <Checkbox disabled={Boolean(this.props.profileId)&&!this.props.s.Clear} checked={this.props.s.Clear} onChange={e => {
                             this.props.s.Clear = e.target.checked
                             this.setState({})
                         }}>清空缓存</Checkbox><br />
@@ -212,13 +212,15 @@ class CookieAction extends React.Component {
                             </div>)}
                         </div>
                         <div style={{}}>
-                            <Button aria-label="添加当前网页会话" loading={this.props.busy} disabled={this.props.busy} icon={<PlusOutlined style={{
+                            <Button aria-label="添加当前网页会话" loading={this.props.busy} disabled={this.props.busy||Boolean(this.props.profileId)} icon={<PlusOutlined style={{
                                 fontSize: '24px',
                             }} />} onClick={async () => {
                                 await this.props.cookie()
                             }} style={{
                                 width: '100%',
                             }}>添加当前网页会话</Button>
+                            <Button disabled={this.props.busy} style={{width:'100%',marginTop:8}} onClick={this.props.openProfiles}>使用专用浏览器会话</Button>
+                            {this.props.profileId&&<p>已绑定专用会话，任务直接使用其登录状态。请移除旧 Cookie 组并取消清空缓存；空会话节点会执行其子流程。</p>}
                             <Button aria-label="添加空会话" disabled={this.props.busy} style={{width:'100%',marginTop:8}} onClick={()=>this.props.emptySession()}>添加空会话（无需 Cookie）</Button>
                             {this.props.diagnostic&&<div style={{marginTop:12}}><strong>会话诊断（仅统计，不含 Cookie 值）</strong><pre aria-label="会话诊断" style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{JSON.stringify(this.props.diagnostic,null,2)}</pre></div>}
                             <p style={{fontSize:12,color:'#667085',marginTop:8}}>仅在主动点击后，经授权读取与当前网页 URL 匹配的 Cookie（包括适用的父域名 Cookie）。会话可能包含登录凭据，保存或导出的任务请妥善保管，不要分享给他人。</p>

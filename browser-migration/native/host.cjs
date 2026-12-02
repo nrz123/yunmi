@@ -5,6 +5,7 @@ const path=require('node:path')
 const crypto=require('node:crypto')
 const {randomUUID}=require('node:crypto')
 const {makeTask}=require('../extension/task-builder.js')
+const profiles=require('./profiles.cjs')
 const root=process.env.YUNMI_NATIVE_DATA||path.join(os.homedir(),'.yunmi-native')
 const MAX=256*1024
 const idOk=id=>typeof id==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)
@@ -63,7 +64,10 @@ async function dispatch(m,{signal,onProgress,abort}={}){
     if(!m||typeof m!=='object')throw new Error('INVALID_MESSAGE')
     if(['analysisList','analysisLoad','analysisSave','analysisDelete','analysisColumns','analysisGraph'].includes(m.type))return require('./analysis.cjs').analysis(root,m,{signal})
     switch(m.type){
-        case 'ping':return {version:'0.4.0'}
+        case 'ping':return {version:'0.4.1'}
+        case 'profileList':return {profiles:await profiles.listProfiles(root)}
+        case 'profileCreate':return {profile:await profiles.createProfile(root,m.name)}
+        case 'profileOpen':return profiles.openProfile(root,m,{signal,onProgress})
         case 'save':{
             const task=makeTask(m.url,m.selection,m.name)
             const item={id:randomUUID(),...task,createdAt:new Date().toISOString()}
@@ -85,6 +89,8 @@ async function dispatch(m,{signal,onProgress,abort}={}){
                 }
             }
             validate(task?.steps)
+            profiles.validateProfileWorkflow(task)
+            if(task.profileId)await profiles.getProfile(root,task.profileId)
             if(task?.mseOrigin)require('../mse-capture.cjs').normalizeCaptureOrigin(task.mseOrigin)
             if(task?.proxy){const proxy=new URL(task.proxy);if(!['http:','https:','socks5:'].includes(proxy.protocol))throw Error('UNSUPPORTED_PROXY_PROTOCOL')}
             const id=m.id||randomUUID()
@@ -140,19 +146,23 @@ async function dispatch(m,{signal,onProgress,abort}={}){
             const saved=await read(m.id,'-task')
             const task=parseTask(saved.step)
             if(!task||!Array.isArray(task.steps))throw new Error('INVALID_WORKFLOW')
+            profiles.validateProfileWorkflow(task)
+            if(task.profileId&&m.confirmProfileId!==task.profileId)throw Error('请在完整编辑器中明确确认使用专用会话')
             const adapter=new ChromeAdapter()
+            let lease=null
             const controller=signal?null:new AbortController()
             const runSignal=signal||controller.signal
             const timeout=setTimeout(()=>abort?.('TASK_TIMEOUT'),15*60*1000)
             try{
+                if(task.profileId)lease=await profiles.acquireProfile(root,task.profileId)
                 const downloadDir=path.join(os.homedir(),'Downloads','Yunmi',saved.id)
-                await adapter.start({headless:Boolean(task.headless)||process.env.CI==='true',channel:process.env.YUNMI_NATIVE_CHANNEL??'chrome',proxy:task.proxy,mseOrigin:task.mseOrigin})
+                await adapter.start({headless:Boolean(task.headless)||process.env.CI==='true',channel:process.env.YUNMI_NATIVE_CHANNEL??'chrome',proxy:task.proxy,mseOrigin:task.mseOrigin,profileDir:lease?.profileDir})
                 adapter.assetDir=downloadDir
                 adapter.assetPrefix=path.relative(os.homedir(),downloadDir).split(path.sep).join('/')
                 if(runSignal.aborted)throw new Error('TASK_CANCELLED')
                 const closeOnAbort=()=>adapter.close().catch(()=>{})
                 runSignal.addEventListener('abort',closeOnAbort,{once:true})
-                const rows=await run(task.steps,adapter,'',[],{signal:runSignal,maxIterations:10000,checkData:async()=>false,onProgress})
+                const rows=await run(task.steps,adapter,'',[],{signal:runSignal,maxIterations:10000,checkData:async()=>false,onProgress,persistentSession:Boolean(lease)})
                 if(runSignal.aborted)throw new Error('TASK_CANCELLED')
                 const assetCount=await storeAssets(rows,saved.id)
                 if(Buffer.byteLength(JSON.stringify(rows))>20*1024*1024)throw new Error('RESULT_TOO_LARGE')
@@ -160,7 +170,7 @@ async function dispatch(m,{signal,onProgress,abort}={}){
                 const result={id:randomUUID(),taskId:saved.id,taskName:saved.name,createdAt:new Date().toISOString(),rows,assetCount,downloadDir,warnings}
                 await write(result.id,'-result',result)
                 return {resultId:result.id,assetCount,downloadDir,warnings,...summary(rows)}
-            }finally{clearTimeout(timeout);await adapter.close().catch(()=>{})}
+            }finally{clearTimeout(timeout);try{await adapter.close()}finally{await lease?.release()}}
         }
         case 'listResults':{
             if(m.taskId!=null&&!idOk(m.taskId))throw Error('INVALID_ID')

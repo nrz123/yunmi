@@ -10,7 +10,7 @@ function normalizeUrl(value){
     return url.href
 }
 class ChromeAdapter {
-    async start({headless=false,channel='chrome',proxy,mseOrigin}={}) {
+    async start({headless=false,channel='chrome',proxy,mseOrigin,profileDir}={}) {
         this.mseOrigin=normalizeCaptureOrigin(mseOrigin)
         const launch={headless}
         if(channel)launch.channel=channel
@@ -22,14 +22,20 @@ class ChromeAdapter {
             if(url.username)launch.proxy.username=decodeURIComponent(url.username)
             if(url.password)launch.proxy.password=decodeURIComponent(url.password)
         }
-        this.browser=await chromium.launch(launch)
+        this.closePromise=null
+        this.persistent=Boolean(profileDir)
         try {
-            this.context=await this.browser.newContext({acceptDownloads:true})
+            if(this.persistent){
+                this.context=await chromium.launchPersistentContext(profileDir,{...launch,acceptDownloads:true})
+            }else{
+                this.browser=await chromium.launch(launch)
+                this.context=await this.browser.newContext({acceptDownloads:true})
+            }
             await this.context.addInitScript({path:path.join(__dirname,'extension/dom-core.js')})
             if(this.mseOrigin)await this.context.addInitScript(installMseCapture,{origin:this.mseOrigin})
             this.page=await this.context.newPage()
             this.page.setDefaultTimeout(15000)
-        }catch(e){await this.browser.close();throw e}
+        }catch(e){await this.close().catch(()=>{});throw e}
         return this
     }
     async withNewPage(callback){
@@ -103,6 +109,8 @@ class ChromeAdapter {
         await this.waitForStable(1)
     }
     async setCookies(cookies,clear=false){
+        if(this.persistent&&(clear||!Array.isArray(cookies)||cookies.length))throw Error('专用会话不允许清空或覆盖 Cookie')
+        if(this.persistent)return
         if(!Array.isArray(cookies))throw new Error('COOKIE_LIST_REQUIRED')
         const normalized=cookies.map(c=>{
             if(!c||!c.name)throw new Error('COOKIE_NAME_REQUIRED')
@@ -214,6 +222,12 @@ class ChromeAdapter {
         }
         return records
     }
-    async close(){await this.browser?.close()}
+    async close(){
+        if(!this.closePromise)this.closePromise=(async()=>{
+            if(this.persistent)await this.context?.close()
+            else await this.browser?.close()
+        })()
+        return this.closePromise
+    }
 }
 module.exports={ChromeAdapter,normalizeUrl}

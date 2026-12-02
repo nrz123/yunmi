@@ -76,6 +76,10 @@ class Workflow {
                     return step.NewPage?a.withNewPage(navigate):navigate()
                 })
             case 'CookieAction':
+                if(this.options.persistentSession&&!step.List?.length){
+                    if(step.Clear)throw Error('专用会话不允许清空 Cookie')
+                    return this.nested(step,state)
+                }
                 return this.each(step,state,async cookies=>{
                     await a.setCookies(cookies,Boolean(step.Clear))
                     return this.nested(step,state)

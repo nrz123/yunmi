@@ -15,3 +15,5 @@
 No browser fingerprint overrides, unrestricted script injection, protected streaming interception or bypassing cross-origin browser restrictions. The original local CheckData callback always returned false; current runner is equivalent on that point. Server Slice scheduling is not connected to the client migration. Standard Chrome APIs replace Electron-specific UI/window lifecycle.
 ## Verification boundaries
 Source comparison is not proof of parity. Tests cover local fixtures and demo sites, not every website. Full original cloud deployment needs a configured test server, MySQL and worker; no credentials or deployment target were supplied. Preserve original main and separate cloud/server repos.
+
+0.3.22: optional dedicated persistent Chrome profiles for normal manual login and subsequent task execution; regular-tab visual editor remains separate. Live-site login compatibility is not confirmed.
