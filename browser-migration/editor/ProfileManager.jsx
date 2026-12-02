@@ -5,7 +5,7 @@ import {native} from './bridge.js'
 export default function ProfileManager({open,onClose,profileId,onSelect,onOpenBrowser,currentUrl}){
  const [items,setItems]=useState([]),[name,setName]=useState(''),[loginUrl,setLoginUrl]=useState('')
  const [selected,setSelected]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('')
- const generation=useRef(0),lock=useRef(false)
+ const generation=useRef(0),lock=useRef(false),lastOpened=useRef('')
  async function refresh(){
   const seq=++generation.current
   const r=await native({type:'profileList'})
@@ -13,7 +13,7 @@ export default function ProfileManager({open,onClose,profileId,onSelect,onOpenBr
  }
  useEffect(()=>{
   if(!open){generation.current++;return}
-  setSelected(profileId||'');setLoginUrl(currentUrl||'');setError('')
+  setSelected(lastOpened.current||profileId||'');lastOpened.current='';setLoginUrl(currentUrl||'');setError('')
   refresh().catch(e=>setError(e.message||String(e)))
  },[open])
  async function act(fn){
@@ -27,6 +27,7 @@ export default function ProfileManager({open,onClose,profileId,onSelect,onOpenBr
   <Button disabled={busy} onClick={onClose}>取消</Button>
   <Button disabled={busy||!chosen||chosen.busy} onClick={()=>act(async()=>{
    if(!loginUrl.trim())throw Error('请输入登录网页地址')
+   lastOpened.current=chosen.id
    await onOpenBrowser(chosen,loginUrl.trim())
   })}>打开专用浏览器登录</Button>
   <Button type="primary" disabled={busy||Boolean(selected&&!chosen)} onClick={()=>{onSelect(selected);onClose()}}>应用到当前任务</Button>

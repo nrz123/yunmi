@@ -99,7 +99,7 @@ async function openProfile(root,m,{signal,onProgress}={}){
  const url=pageUrl(m.url),lease=await acquireProfile(root,m.id)
  const {ChromeAdapter}=require('../chrome-adapter.cjs')
  const adapter=new ChromeAdapter()
- let timer,abort
+ let timer,abort,timedOut=false
  try{
   if(signal?.aborted)throw Error('TASK_CANCELLED')
   await adapter.start({headless:false,channel:process.env.YUNMI_NATIVE_CHANNEL??'chrome',profileDir:lease.profileDir})
@@ -112,11 +112,12 @@ async function openProfile(root,m,{signal,onProgress}={}){
   // An abort also closes it, but is not reported as a successful login.
   abort=()=>adapter.close().catch(()=>{})
   signal?.addEventListener('abort',abort,{once:true})
-  timer=setTimeout(()=>abort(),30*60*1000)
+  timer=setTimeout(()=>{timedOut=true;abort()},30*60*1000)
   onProgress?.({phase:'profile-open',name:lease.item.name})
   try{await adapter.open(url,{waitSeconds:0})}
   catch(e){if(!adapter.page.isClosed()&&!signal?.aborted)throw e}
   await closed
+  if(timedOut)throw Error('专用浏览器登录已超时，请重新打开')
   if(signal?.aborted)throw Error('TASK_CANCELLED')
   return {profileId:m.id,closed:true}
  }finally{

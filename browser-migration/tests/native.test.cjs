@@ -85,3 +85,70 @@ test('native protocol: authorize, save, list, load, run actual browser, persist 
         assert.equal(persisted.rows.length,2)
     }finally{await new Promise(r=>server.close(r));await fs.rm(root,{recursive:true,force:true})}
 })
+
+
+test('persistent dedicated profile retains normal site login across browser restarts and task runs',{timeout:90000},async()=>{
+    const {ChromeAdapter}=require('../chrome-adapter.cjs')
+    const {acquireProfile}=require('../native/profiles.cjs')
+    const root=await fs.mkdtemp(path.join(os.tmpdir(),'yunmi-profile-'))
+    const server=http.createServer((req,res)=>{
+        if(req.url==='/login'){
+            // Synthetic login: the local fixture issues its own normal persistent cookie.
+            res.setHeader('Set-Cookie','fixture_session=authorized; Max-Age=3600; Path=/; HttpOnly; SameSite=Lax')
+            res.end('<script>localStorage.setItem("fixture","stored")</script><h1>Login complete</h1>')
+        }else{
+            res.end('<h1>'+(/(?:^|; )fixture_session=authorized(?:;|$)/.test(req.headers.cookie||'')?'Signed in':'Anonymous')+'</h1>')
+        }
+    })
+    await new Promise(r=>server.listen(0,'127.0.0.1',r))
+    const url='http://127.0.0.1:'+server.address().port
+    const adapter=new ChromeAdapter()
+    let lease=null
+    try{
+        await fs.writeFile(path.join(root,'origin.json'),JSON.stringify({origin}))
+        const created=await send(root,{type:'profileCreate',name:'Fixture profile'})
+        assert.equal(created.ok,true,JSON.stringify(created))
+        const id=created.profile.id
+        assert.equal((await send(root,{type:'profileList'})).profiles[0].id,id)
+        assert.equal((await send(root,{type:'profileOpen',id:'../bad',url})).error,'INVALID_PROFILE_ID')
+        lease=await acquireProfile(root,id)
+        await assert.rejects(acquireProfile(root,id),/正在使用/)
+        assert.equal((await send(root,{type:'profileList'})).profiles[0].busy,true)
+        await adapter.start({headless:true,channel:'',profileDir:lease.profileDir})
+        await adapter.open(url+'/login',{waitSeconds:0})
+        assert.equal(await adapter.page.locator('h1').innerText(),'Login complete')
+        assert.equal(await adapter.page.evaluate(()=>localStorage.getItem('fixture')),'stored')
+        await assert.rejects(adapter.setCookies([],true),/不允许/)
+        await adapter.close()
+        await lease.release();lease=null
+        const profileTask={profileId:id,headless:true,steps:[{nodeName:'CookieAction',key:'cookie',List:[],steps:[{nodeName:'NavigateAction',key:'nav',WaitSeconds:0,List:[{value:url}],steps:[{nodeName:'ExtractDataAction',key:'data',List:[{key:'text',name:'状态',type:'Text',XPath:'//h1'}]}]}]}]}
+        const blocked=structuredClone(profileTask);blocked.steps[0].Clear=true
+        assert.match((await send(root,{type:'saveWorkflow',task:blocked,name:'blocked'})).error,/不能清空/)
+        const saved=await send(root,{type:'saveWorkflow',task:profileTask,name:'Profile task'})
+        assert.equal(saved.ok,true,JSON.stringify(saved))
+        assert.match((await send(root,{type:'run',id:saved.id})).error,/明确确认/)
+        for(let i=0;i<2;i++){
+            const result=await send(root,{type:'run',id:saved.id,confirmProfileId:id})
+            assert.equal(result.ok,true,JSON.stringify(result))
+            assert.equal(result.count,1)
+            assert.equal(result.preview[0][0].value,'Signed in')
+        }
+        assert.equal((await send(root,{type:'profileList'})).profiles[0].busy,false)
+        const verify=new ChromeAdapter()
+        lease=await acquireProfile(root,id)
+        try{
+            await verify.start({headless:true,channel:'',profileDir:lease.profileDir})
+            await verify.open(url,{waitSeconds:0})
+            assert.equal(await verify.page.evaluate(()=>localStorage.getItem('fixture')),'stored')
+        }finally{await verify.close();await lease.release();lease=null}
+        const ordinary=await send(root,{type:'saveWorkflow',task:{...profileTask,profileId:undefined,steps:[{...profileTask.steps[0],List:[[]]}]},name:'Ordinary task'})
+        const anonymous=await send(root,{type:'run',id:ordinary.id})
+        assert.equal(anonymous.ok,true,JSON.stringify(anonymous))
+        assert.equal(anonymous.preview[0][0].value,'Anonymous')
+    }finally{
+        await adapter.close().catch(()=>{})
+        await lease?.release()
+        await new Promise(r=>server.close(r))
+        await fs.rm(root,{recursive:true,force:true})
+    }
+})
