@@ -1,6 +1,7 @@
 // Read-only live acceptance test on the public ToScrape sandbox.
 const {ChromeAdapter}=require('../chrome-adapter.cjs')
-const {run}=require('../run-task.cjs')
+const {run,Workflow}=require('../run-task.cjs')
+const {webProgress}=require('../web-progress.cjs')
 const fs=require('node:fs')
 const assert=require('node:assert/strict')
 const report=[]
@@ -57,7 +58,33 @@ async function main(){
    await check({...scroll,name})
    assert.deepEqual(report.at(-1).scrollBatches,[10,10,10])
   }
-  assert.ok(report.length===7&&report.every(r=>r.status==='PASS'),'Live test did not satisfy expected counts; inspect report')
+  // Stop on page two, then restore the cursor in a fresh Chromium context.
+  const spec=cases[0]
+  const steps=[{nodeName:'NavigateAction',List:[{value:spec.url}],steps:[
+    {nodeName:'LoopAction',List:[{value:spec.list}],pagination:{xpath:'//li[@class="next"]/a',maxPages:2,timeout:15},
+     steps:[{nodeName:'ExtractDataAction',List:[{key:'field',type:'Text',XPath:spec.field}]}]}
+  ]}]
+  const controller=new AbortController(),web=webProgress('live')
+  let reads=0
+  const first=new Workflow(adapter,{web,signal:controller.signal,onProgress:p=>{
+   if(p.nodeName==='ExtractDataAction' && ++reads===26)controller.abort()
+  }})
+  await assert.rejects(first.execute(steps),/TASK_CANCELLED/)
+  assert.equal(first.rows.length,25)
+  const saved=JSON.parse(JSON.stringify({webResume:web.cursor,rows:first.rows}))
+  await adapter.close()
+  await adapter.start({headless:true,channel:'chrome'})
+  let added=0
+  const rows=await run(steps,adapter,'',[],{web:webProgress('live',saved),onProgress:p=>{
+   if(p.nodeName==='ExtractDataAction')added++
+  }})
+  const unique=new Set(rows.map(r=>r[0].value)).size
+  const success=added===15 && rows.length===40 && unique===40 && rows.every(r=>r[0].value.trim())
+  const outcome={name:'resume-books',saved:25,added,count:rows.length,unique,status:success?'PASS':'FAIL'}
+  console.log(JSON.stringify(outcome))
+  report.push(outcome)
+  fs.writeFileSync('live-migration-results.json',JSON.stringify(report,null,2))
+  assert.ok(report.length===8&&report.every(r=>r.status==='PASS'),'Live test did not satisfy expected counts; inspect report')
  }finally{await adapter.close()}
 }
 main().catch(e=>{console.error(e);fs.writeFileSync('live-migration-results.json',JSON.stringify(report,null,2));process.exitCode=1})

@@ -1,6 +1,7 @@
+import {backgroundCommand,ScheduleStatus} from './TelegramSchedule.jsx'
 import Toolbar from './Toolbar.jsx'
 import {repeat,validateTask,validateSchedule} from '../telegram/schedule.cjs'
-import {ChatReport,progressText,completionText,scheduleNote} from './run-report.js'
+import {ResumeDetails,ChatReport,progressText,completionText,scheduleNote} from './run-report.js'
 import Pagination from './Pagination.jsx'
 import TelegramAction,{confirmSources} from './TelegramAction.jsx'
 import {sources,validate} from '../telegram/schema.cjs'
@@ -29,6 +30,22 @@ import pickerSession from '../extension/picker-session.js'
 import {sessionOrigins} from './session-permissions.cjs'
 import {diagnoseEmptySession} from './session-diagnostics.cjs'
 const panels={TelegramAction,NavigateAction,CookieAction,ClickAction,EnterTextAction,ExtractDataAction,LoopAction,BranchAction,WaitAction,EditAction,PageAction,QuitAction}
+function chooseResume(info,notice) {
+ return new Promise(resolve=>{
+  const dialog=Modal.confirm({
+   title:'发现未完成的采集',content:<ResumeDetails info={info} notice={notice}/>,
+   onCancel:()=>resolve(null),
+   footer:()=>{
+    const choose=value=>{dialog.destroy();resolve(value)}
+    return <Space wrap>
+     <Button onClick={()=>choose(null)}>取消</Button>
+     <Button onClick={()=>choose(false)}>从头运行</Button>
+     <Button type="primary" onClick={()=>choose(info)}>继续采集</Button>
+    </Space>
+   }
+  })
+ })
+}
 function App({initialTabId}){
  const [tabId,setTabId]=useState(initialTabId),[targets,setTargets]=useState([]),[manageTasks,setManageTasks]=useState(false)
  const initialized=useRef(false)
@@ -286,17 +303,25 @@ function App({initialTabId}){
   if(web&&root.profileId&&!profile)throw Error('专用会话不存在，请重新选择')
   if(profile?.busy)throw Error('请先关闭正在使用的专用浏览器')
   let description=web?'确认运行完整任务？其中可能包含点击、输入或提交操作。':'确认运行完整任务？'
-  if(schedule)description='立即运行并在每轮结束 '+schedule.minutes+' 分钟后再次采集，共 '+schedule.rounds+' 次。关闭编辑器即停止。'
-  if(!confirm(description+consent.text+(profile?'\n将使用本地专用会话「'+profile.name+'」，任务操作会影响该会话。':'')+
-     (web&&root.mseOrigin?'\n已启用 '+root.mseOrigin+' 的未加密 MSE 视频采集。请确认拥有采集权限。':'')))return
+  if(schedule)description='立即运行并在每轮结束 '+schedule.minutes+' 分钟后再次采集，共 '+schedule.rounds+' 次。'+(schedule.background?'关闭编辑器后仍将运行，退出浏览器结束。':'关闭编辑器即停止。')
+  const notice=consent.text+(profile?'\n使用本地专用会话「'+profile.name+'」，任务操作会影响该会话。':'')+
+     (web&&root.mseOrigin?'\n已启用 '+root.mseOrigin+' 的未加密 MSE 视频采集。请确认拥有采集权限。':'')
+  const info=saved&&web&&!telegram.length?(await native({type:'resumeInfo',id:saved,task:root})).resume:null
+  const resume=info?await chooseResume(info,notice):false
+  if (resume===null || (!info && !confirm(description+notice))) return
   const controller=new AbortController()
   setRun(controller)
   const {signal}=controller
   try {
-   const {id,revision}=await save()
+   const {id,revision}=resume?{id:saved}:await save()
    if(schedule && !revision) throw Error('本地服务不支持定时采集，请更新后重试')
-   const request={type:'run',id,...consent.request,...(profile?{confirmProfileId:profile.id}:{}),
+   const request={type:'run',id,...(resume?{resume}:{}),...consent.request,...(profile?{confirmProfileId:profile.id}:{}),
     ...(schedule?{telegramScheduleRevision:revision}:{})}
+   if(schedule?.background) {
+    await backgroundCommand('start',{schedule,request,name})
+    setNotice('已启动 Telegram 后台定时采集，可在数据管理中查看每轮结果')
+    return
+   }
    const run=async round=>{
     const prefix=schedule?'第 '+round+' / '+schedule.rounds+' 轮 · ':''
     setNotice(prefix+(web?'独立 Chrome 执行中':'任务执行中'))
@@ -358,6 +383,7 @@ function App({initialTabId}){
    save={()=>go(save)} run={runTask} stop={()=>runController.current?.abort()}
    schedule={telegramOnly&&root.steps.every(s=>s.nodeName==='TelegramAction'&&s.incremental)}/>
  <section className="navigation web-only"><select aria-label="目标网页" value={tabId||''} disabled={busy} onFocus={()=>refreshTargets().catch(fail)} onChange={e=>{const next=Number(e.target.value)||null;if(next===tabId)return;setTabId(next)}}><option value="">选择目标网页</option>{tabId&&!targets.some(t=>t.id===tabId)&&<option value={tabId}>{url||'当前网页'}</option>}{targets.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}</select><Button aria-label="后退" disabled={!tabId||busy} onClick={()=>go(()=>chrome.tabs.goBack(tabId))}>←</Button><Button disabled={!tabId||busy} onClick={()=>go(()=>chrome.tabs.reload(tabId))}>刷新</Button><Input aria-label="网页地址" value={url} onChange={e=>setUrl(e.target.value)} onPressEnter={()=>go(()=>navigate(url))}/><Button onClick={()=>go(()=>navigate(url))}>打开</Button><Button disabled={!tabId||busy} onClick={()=>go(async()=>{const t=await chrome.tabs.update(tabId,{active:true});await chrome.windows.update(t.windowId,{focused:true})})}>查看网页</Button><Switch disabled={!tabId||busy} checked={edit} checkedChildren="编辑" unCheckedChildren="浏览" onChange={pick}/></section>
+ <ScheduleStatus/>
  <div className="status-line"><div role="status" className="status">{notice}</div><small data-testid="yunmi-build-version">v{__YUNMI_BUILD_VERSION__}{__YUNMI_BUILD_VERSION__!==chrome.runtime.getManifest().version&&<strong> · 版本不一致，请重新构建编辑器</strong>}</small></div><div className="preview-mode web-only"><Checkbox checked={autoPreview} onChange={e=>setAutoPreview(e.target.checked)}>点击流程节点时执行网页操作</Checkbox>{root.profileId&&<small>已绑定专用会话</small>}</div>
  <div className="workspace"><aside hidden={telegramOnly&&!result}>{!telegramOnly&&<><h3>网页操作</h3><p>目标网页位于真实 Chrome 标签页，可与编辑器并排显示。</p><Space wrap>{Boolean(selection?.similarityCount)&&<Button onClick={()=>go(()=>command('YUNMI_SELECT_SIMILAR'))}>一键选中相似元素（{selection.similarityCount}）</Button>}{selection&&!selection.useLoop&&only&&<Button onClick={()=>setText('')}>输入文字</Button>}{selection&&only&&<Button onClick={()=>go(()=>doOperation('click'))}>点击按钮</Button>}{selection&&!selection.useLoop&&only&&<Button onClick={()=>go(()=>doOperation('repeat'))}>循环点击</Button>}{selection&&<Button onClick={()=>go(()=>doOperation('extract'))}>采集数据</Button>}{selection&&<Button onClick={()=>go(()=>doOperation('video'))}>采集视频</Button>}{selection&&!selection.useLoop&&only&&<Button onClick={()=>go(()=>doOperation('branch'))}>条件分支</Button>}{selection&&<Button onClick={()=>go(async()=>{await command('YUNMI_CLEAR');setSelection(null)})}>取消选择</Button>}</Space>{selection?<details><summary>所选元素详情</summary><pre>{JSON.stringify(selection,null,2)}</pre></details>:<p>切换到编辑模式，在网页上点选要采集的内容。</p>}</>}{result&&<><h3>采集结果 {result.count} 条</h3><p>媒体文件 {result.assetCount||0} 个引用；媒体失败 {result.mediaFailures||0} 项</p><ChatReport stats={result.telegramStats}/><details><summary>结果预览与保存位置</summary><pre>{JSON.stringify(result.preview,null,2)}</pre><small>结果编号 {result.resultId}；媒体文件目录：{result.downloadDir||'暂无'}</small></details><Button onClick={()=>chrome.tabs.create({url:chrome.runtime.getURL('data.html')+'?id='+encodeURIComponent(result.resultId)}).catch(fail)}>查看完整数据表</Button><Button onClick={()=>go(async()=>{const bytes=await readResultBytes(native,result.resultId);downloadBlob(new Blob([bytes],{type:'application/json'}),'yunmi-results.json')})}>导出完整结果</Button></>}</aside>
  <section className="right"><div className="flow-area" style={{height:top}}><div className="palette">{Object.entries(labels).map(([type,label])=><button key={type} disabled={busy} draggable onDragStart={e=>e.dataTransfer.setData('application/yunmi-type',type)} onClick={()=>{try{insert(newNode(type))}catch(e){fail(e)}}}>{label}</button>)}</div><div className="canvas"><Space wrap><select aria-label="插入位置" value={mode} onChange={e=>setMode(e.target.value)}><option value="auto">自动插入</option><option value="before">前方</option><option value="after">后方</option><option value="child">子流程</option><option value="wrap">外层包裹（容器）</option><option value="root">根级</option></select><Button disabled={busy||!node} onClick={()=>{move(root,id,-1);redraw()}}>上移</Button><Button disabled={busy||!node} onClick={()=>{move(root,id,1);redraw()}}>下移</Button><button type="button" className="delete-node" aria-label="删除当前节点" disabled={busy||!node} onClick={()=>{setId(remove(root,id));redraw()}}>删除</button></Space>{renderSteps(root.steps)}</div></div><input aria-label="流程图高度" className="resize" type="range" min="180" max="700" value={top} onChange={e=>setTop(Number(e.target.value))}/><div className="properties"><Space><h3>{node?.nodeName==='TelegramAction'?'Telegram 消息':'节点配置'}</h3><Button aria-label={node?.nodeName==='TelegramAction'?'预览消息':'预览 / 执行当前节点'} disabled={!node||busy} onClick={()=>preview(node)}>{node?.nodeName==='TelegramAction'?'预览消息':'预览 / 执行当前节点'}</Button></Space>

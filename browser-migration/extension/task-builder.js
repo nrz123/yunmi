@@ -13,7 +13,7 @@ function makeTask(url,selection,name='网页采集'){
     const fieldPaths=selection.useLoop?rel:abs
     if(!fieldPaths.length)throw new Error('请选择至少一个字段')
     if(selection.useLoop&&abs.length)throw new Error('暂不支持混合循环字段和全局字段')
-    const extract={key:'extract',nodeName:'ExtractDataAction',List:fieldPaths.map((XPath,i)=>({key:'field'+(i+1),name:'字段'+(i+1),type:'Text',XPath}))}
+    const extract={key:'extract',nodeName:'ExtractDataAction',List:fieldPaths.map((XPath,i)=>({key:'field'+(i+1),name:'字段'+(i+1),type:'Text',XPath,...(selection.useLoop&&selection.fieldHints?.[i]?{hint:selection.fieldHints[i]}:{})}))}
     const steps=selection.useLoop?[{key:'loop',nodeName:'LoopAction',List:[{value:paths([selection.loopXPath])[0]}],steps:[extract]}]:[extract]
     return {name:String(name||'网页采集').slice(0,100),step:{steps:[{key:'navigate',nodeName:'NavigateAction',List:[{value:parsed.href}],steps}]}}
 }

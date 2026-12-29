@@ -3,10 +3,13 @@ const fs=require('node:fs')
 const {createHash}=require('node:crypto')
 const {retryRead,temporary}=require('./recovery.cjs')
 const {pages}=require('./pagination.cjs')
+const {checkPage}=require('./page-state.cjs')
 const {ChromeAdapter}=require('./chrome-adapter.cjs')
 class Workflow {
     constructor(adapter,options={}){
-        this.adapter=adapter;this.options=options;this.rows=[];this.buffer=[]
+        this.adapter=adapter;this.options=options;this.buffer=[]
+        this.web=options.web
+        this.rows=this.web?.snapshot?.rows.slice()||[]
         this.nodes=new Map();this.queues=new Map();this.signal=options.signal
         this.seenRows=new Map();this.queued=new Map()
         this.maxIterations=options.maxIterations??100000
@@ -67,6 +70,7 @@ class Workflow {
     }
     async execute(steps,scope=''){
         this.index(steps)
+        if (this.web?.snapshot) this.options.onProgress?.({resuming:true,savedRows:this.rows.length})
         this.finalStep=steps.at(-1)
         const result=await this.sequence(steps,{scope,depth:0,judge:false})
         if(result==='Break'||result==='Continue'||result==='End'){}
@@ -77,9 +81,10 @@ class Workflow {
     async sequence(steps,state){
         for(const step of steps||[]){
             this.check();this.progress(step)
+            if (this.signal?.aborted) throw Error('TASK_CANCELLED')
             const before=this.rows.length
             const result=await this.action(step,state)
-            if (this.rows.length>before && this.options.checkpoint) await this.options.checkpoint(this.rows)
+            if (!this.web && this.rows.length>before) await this.options.checkpoint?.(this.rows)
             if(result)return result
         }
     }
@@ -132,24 +137,44 @@ class Workflow {
                 this.queued.delete(step.key)
                 return this.each(step,state,async (item,more)=>{
                     index++
-                    const navigate=async()=>{
+                    if (this.web && !this.web.enter()) return
+                    const open=async()=>{
                         try {
-                            await retryRead(()=>a.open(item.value,{waitSeconds:step.WaitSeconds??3,checkStatus:true}),{
+                            await retryRead(()=>a.open(item.value,{waitSeconds:step.WaitSeconds??3,checkStatus:true,checkAccess:!!this.web}),{
                                 signal:this.signal,wait:this.options.wait,
                                 onRetry:detail=>this.report('retryWeb',{index,...detail})
                             })
                         } catch (error) {
                             // Do not run child actions on a failed page, or fall through
                             // to a sibling action on an unknown tab after the last URL.
-                            if (!temporary(error) && ![404,410].includes(error.code)) throw error
+                            if (this.web?.replayThrough || (!temporary(error) && ![404,410].includes(error.code))) throw error
                             if (!more && !step.NewPage && !(opened && step===this.finalStep)) throw error
                             if (++failures>=3) throw Error('连续 3 个网址无法读取，已停止本轮')
                             this.report('skipUrl',{index})
-                            return
+                            return false
                         }
                         failures=0
                         opened=true
-                        return this.nested(step,{...state,scope:'',depth:item.recursion||0})
+                        return true
+                    }
+                    const navigate=async()=>{
+                        const read=()=>this.nested(step,{...state,scope:'',depth:item.recursion||0})
+                        const ready=await open()
+                        if (!this.web) return ready?read():undefined
+                        const collect=async()=>{
+                            if (ready) await read()
+                            this.flush()
+                            this.web.finish(this.rows.length)
+                            await this.options.checkpoint?.(this.rows)
+                        }
+                        try { await collect() }
+                        catch(error) {
+                            if (error.code!=='LIST_CHANGED') throw error
+                            this.web.rebuild(this.rows)
+                            this.report('listChanged',{index})
+                            await open()
+                            await collect()
+                        }
                     }
                     return step.NewPage?a.withNewPage(navigate):navigate()
                 })
@@ -173,10 +198,15 @@ class Workflow {
                 const list=(step.List||[]).filter(item=>!item.RecInvalids?.includes(state.depth)).map(item=>state.scope+(item.value||''))
                 if (step.pagination && state.scope) throw Error('自动翻页仅支持最外层元素列表')
                 const report=(page,meta)=>this.options.onProgress?.({key:step.key,nodeName:step.nodeName,page,completed:this.iterations,...meta})
-                for await (const targets of pages(a,list,step.pagination,this.signal,report,issue=>this.report(issue))) {
+                for await (const targets of pages(a,list,step.pagination,this.signal,report,issue=>this.report(issue),this.web)) {
                     for (const target of targets) {
                         this.check()
                         const result=await this.nested(step,{...state,scope:target})
+                        if (this.web) {
+                            this.flush()
+                            this.web.row()
+                            await this.options.checkpoint?.(this.rows)
+                        }
                         if (result==='End') return 'End'
                         if (result==='Break') return
                     }
@@ -220,8 +250,13 @@ class Workflow {
                 if(!['Continue','Break','End'].includes(step.Type))throw new Error('INVALID_QUIT_TYPE')
                 return step.Type
             case 'ExtractDataAction':{
+                const before=this.web && a.page?.url()
                 const records=await a.extract(step.List||[],state.scope)
+                if (this.web && a.page && (before!==a.page.url() || records.some(f=>f.status==='not_found')))
+                    await checkPage(a.page)
                 for(const field of records){
+                    if (field.relocated) this.report('relocated')
+                    if (field.status==='ambiguous') this.report('ambiguous')
                     if(field.type==='VIDEO'){
                         if(field.status==='ok'&&/^(https?:|blob:)/i.test(String(field.value||''))){
                             try{

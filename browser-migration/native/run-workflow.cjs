@@ -1,5 +1,6 @@
 const os = require('node:os')
 const path = require('node:path')
+const {prepareProgress}=require('./web-resume.cjs')
 const {runResults}=require('./run-results.cjs')
 const {Workflow}=require('../run-task.cjs')
 const profiles = require('./profiles.cjs')
@@ -13,9 +14,10 @@ async function runWorkflow(saved, task, confirmation, context) {
     if (!Array.isArray(task?.steps)) throw Error('INVALID_WORKFLOW')
     profiles.validateProfileWorkflow(task)
     const {web,telegram} = sources(task.steps)
+    if (confirmation.resume && (!web || telegram.length)) throw Error('该任务不支持续采')
     if (web && task.profileId && confirmation.confirmProfileId !== task.profileId)
         throw Error('请在完整编辑器中明确确认使用专用会话')
-    if (!telegram.length) return execute(saved,task,web,null,context)
+    if (!telegram.length) return execute(saved,task,web,null,{...context,request:confirmation})
     for (const step of telegram) validate(step)
     if (!isDeepStrictEqual(confirmation.confirmTelegram,permissions(telegram)))
         throw Error('请在完整编辑器中确认 Telegram 会话和附件范围')
@@ -26,11 +28,12 @@ async function runWorkflow(saved, task, confirmation, context) {
     }, {signal,flushOnCancel:true})
 }
 
-async function execute(saved,task,web,session,{root,read,write,storeAssets,signal,onProgress}) {
+async function execute(saved,task,web,session,context) {
+    const {root,read,write,signal,onProgress}=context
     const check = () => { if (signal.aborted) throw Error('TASK_CANCELLED') }
     const downloadDir = path.join(os.homedir(),'Downloads','Yunmi',saved.id)
     const assetPrefix = path.relative(os.homedir(),downloadDir).split(path.sep).join('/')
-    const results=runResults(saved,downloadDir,{write,storeAssets,onProgress})
+    let results
     const warnings = web && task.userAgent ? ['CUSTOM_USER_AGENT_IGNORED'] : []
     let lease, adapter, scanned = 0, changed = false
     const cursors = new Map(session ? await read(saved.id,'-telegram').catch(e => {
@@ -72,7 +75,10 @@ async function execute(saved,task,web,session,{root,read,write,storeAssets,signa
             signal.addEventListener('abort',closeOnAbort,{once:true})
         }
         check()
+        const progress=web && !session ? await prepareProgress(saved,task,context.request,context):null
+        results=runResults(saved,downloadDir,context,progress)
         const engine=new Workflow(adapter,{
+            web:progress,
             signal,onProgress,onRecovery:results.report,checkpoint:results.checkpoint,
             persistentSession:Boolean(lease),telegram:session ? telegram : undefined
         })
@@ -82,7 +88,7 @@ async function execute(saved,task,web,session,{root,read,write,storeAssets,signa
             check()
         } catch (error) {
             // A partial snapshot is never allowed to advance Telegram cursors.
-            engine.flush()
+            if (!progress) engine.flush()
             await results.interrupt(engine.rows)
             throw error
         }

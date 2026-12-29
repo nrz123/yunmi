@@ -50,7 +50,10 @@ export function operation(selection,type,value,header){
  if(useLoop&&['branch','text','repeat'].includes(type))throw Error('此操作需要单个绝对定位元素')
  if(useLoop&&absXPaths.length)throw Error('请分别添加全局字段和循环字段')
  let selected
- if(['extract','video'].includes(type))selected=newNode('ExtractDataAction',{List:paths.map(XPath=>({key:key(),name:header(),type:type==='video'?'VIDEO':'Text',XPath}))})
+ if(['extract','video'].includes(type))selected=newNode('ExtractDataAction',{List:paths.map((XPath,i)=>({
+    key:key(),name:header(),type:type==='video'?'VIDEO':'Text',XPath,
+    ...(useLoop && type==='extract' && selection.fieldHints?.[i]?{hint:selection.fieldHints[i]}:{})
+ }))})
  else if(type==='text')selected=newNode('EnterTextAction',{XPath:paths[0],List:[{value}]})
  else if(type==='branch')selected=newNode('BranchAction',{XPath:paths[0]})
  else if(['click','repeat'].includes(type))selected=newNode('ClickAction',{XPath:paths[0]})

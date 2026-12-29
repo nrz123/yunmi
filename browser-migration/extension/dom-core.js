@@ -133,11 +133,42 @@ function initloop(){
     // No repeated structural position was demonstrated.
     loopXPath.length=len
 }
+// Learn only structural markers shared by at least two example rows.
+const markers=['data-testid','data-field','itemprop','class']
+function matchesIn(row,{tag,attribute,value}) {
+    return Array.from(row.getElementsByTagName(tag)).filter(node=>
+        attribute==='class'?node.classList.contains(value):node.getAttribute(attribute)===value)
+}
+function fieldHints() {
+    if (!useLoop || !loopXPath.length) return []
+    const rows=getNodes(toXPath(loopXPath)).slice(0,8)
+    if (rows.length<2) return []
+    return relXPaths.map(parts=>{
+        const path=relativeXPath(parts)
+        if (!path) return null
+        const sample=rows.map(row=>document.evaluate('.'+path,row,null,XPathResult.FIRST_ORDERED_NODE_TYPE,null).singleNodeValue)
+        if (sample.some(el=>!el)) return null
+        const first=sample[0],tag=first.tagName
+        for (const attribute of markers) {
+            const values=attribute==='class'?[...first.classList].slice(0,6):[first.getAttribute(attribute)]
+            for (const value of values) {
+                if (!value || value.length>96) continue
+                const hint={path,tag,attribute,value}
+                if (rows.every((row,i)=>{
+                    const found=matchesIn(row,hint)
+                    return found.length===1 && found[0]===sample[i]
+                })) return hint
+            }
+        }
+        return null
+    })
+}
 function emitSelection(){
     emit({
         absXPaths:absXPaths.map(toXPath),
         loopXPath:toXPath(loopXPath),
         relXPaths:relXPaths.map(relativeXPath),
+        fieldHints:fieldHints(),
         useLoop,
         similarityCount:similarity.size
     })
@@ -253,11 +284,34 @@ let clearListener = document => {
     clear()
 }
 
-function absolute(node) {
-    return nodeXPath(node).map(part => '/' + part.tagName + '[' + part.index + ']').join('')
+function listEntries(list) {
+    const nodes=new Set()
+    for (const xpath of list) {
+        if (!xpath) continue
+        for (const node of getNodes(xpath)) if (node.nodeType===1) nodes.add(node)
+    }
+    // Cache sibling positions for the current DOM snapshot only.
+    const positions=new Map(),paths=new Map()
+    function path(node) {
+        if (!node) return ''
+        if (paths.has(node)) return paths.get(node)
+        const parent=node.parentElement
+        if (parent && !positions.has(node)) {
+            const counts=new Map()
+            for (const child of parent.children) {
+                const n=(counts.get(child.tagName)||0)+1
+                counts.set(child.tagName,n)
+                positions.set(child,n)
+            }
+        }
+        const result=path(parent)+'/'+node.tagName+'['+(positions.get(node)||1)+']'
+        paths.set(node,result)
+        return result
+    }
+    return Array.from(nodes,node=>({node,path:path(node)}))
 }
 function xpaths(list) {
-    return [...new Set(list.flatMap(x => x ? getNodes(x).filter(n => n.nodeType === 1).map(absolute) : []))]
+    return listEntries(list).map(entry=>entry.path)
 }
 function image(node) {
     const canvas = document.createElement('canvas')
@@ -266,6 +320,26 @@ function image(node) {
     if (!canvas.width || !canvas.height) throw new Error('MEDIA_NOT_READY')
     canvas.getContext('2d').drawImage(node, 0, 0)
     return canvas.toDataURL()
+}
+function locate(field,scope) {
+    const primary=getNodes(scope+(field.XPath||''))[0]
+    const hint=field.hint
+    if (!scope || !hint || hint.path!==field.XPath || field.out || field.type==='VIDEO' ||
+        !markers.includes(hint.attribute) || !/^[A-Z][A-Z0-9-]*$/.test(hint.tag) ||
+        typeof hint.value!=='string' || !hint.value || hint.value.length>96) return {node:primary}
+    const row=getNodes(scope)[0]
+    if (!row) return {}
+    const found=matchesIn(row,hint)
+    if (found.length!==1) return {ambiguous:found.length>1}
+    return {node:found[0],relocated:found[0]!==primary}
+}
+function ready(fields,scope) {
+    return fields.every(field=>{
+        try {
+            const match=locate(field,scope)
+            return match.node || match.ambiguous
+        } catch { return true }
+    })
 }
 function extract(fields, scope = '') {
     return fields.map(field => {
@@ -278,8 +352,9 @@ function extract(fields, scope = '') {
                 case 'Time': value = Date(); break
                 case 'Value': value = field.value; break
                 default: {
-                    const node = getNodes(scope + (field.XPath || ''))[0]
-                    if (!node) { status = 'not_found'; break }
+                    const {node,ambiguous,relocated}=locate(field,scope)
+                    if (!node) { status=ambiguous?'ambiguous':'not_found'; break }
+                    if (relocated) field={...field,relocated:true}
                     switch(field.type) {
                         case 'Text': value = node.innerText ?? node.textContent; break
                         case 'Html': value = node.outerHTML; break
@@ -348,7 +423,7 @@ function operate(xpath, events) {
         return true
     } finally {paused=false}
 }
-return {getNodes,nodeXPath,toXPath,xpaths,extract,edit,operate,fill,
+return {getNodes,nodeXPath,toXPath,listEntries,xpaths,ready,extract,edit,operate,fill,
     start:()=>setListener(document),stop:()=>clearListener(document),clear,selectSimilar}
 }
 global.YunmiDOM = Object.freeze({create})

@@ -55,3 +55,5 @@ header .ant-input{flex:1 1 150px;max-width:340px;min-width:90px}
 .navigation select,.canvas select{font:inherit;font-size:14px;padding:6px;border-radius:6px;border:1px solid #cdd7e5;background:#fff}
 .workspace aside p{font-size:14px;line-height:1.65;margin-bottom:8px}
 .workspace aside .ant-btn{margin:2px}
+.schedule-status{display:flex;align-items:center;gap:8px;padding:6px 12px;background:#e7f6ef;color:#146340;font-size:13px}
+.schedule-status span{flex:1;overflow-wrap:anywhere}

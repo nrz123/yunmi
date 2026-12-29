@@ -1,3 +1,4 @@
+const {checkPage}=require('./page-state.cjs')
 const {retryAfter}=require('./recovery.cjs')
 const {chromium} = require('playwright')
 const path = require('node:path')
@@ -63,7 +64,7 @@ class ChromeAdapter {
         const ms=Math.min(10000,timeout*1000)
         await this.page.waitForLoadState('networkidle',{timeout:ms}).catch(e=>{if(e.name!=='TimeoutError'&&!/closed|navigat/i.test(e.message))throw e})
     }
-    async open(value,{waitSeconds=3,checkStatus=false}={}){
+    async open(value,{waitSeconds=3,checkStatus=false,checkAccess=false}={}){
         const url=normalizeUrl(value)
         const page=this.page
         try {
@@ -78,6 +79,7 @@ class ChromeAdapter {
             if(!/ERR_ABORTED|Navigation interrupted|frame was detached/i.test(e.message))throw e
         }
         await this.waitForStable(waitSeconds)
+        if (checkAccess) await checkPage(page)
         return page.url()
     }
     async reload(){await this.page.reload({waitUntil:'domcontentloaded',timeout:60000});await this.waitForStable(1)}
@@ -212,11 +214,11 @@ class ChromeAdapter {
         return {value:(this.assetPrefix?this.assetPrefix+'/':'')+name,mediaType:type,mediaBytes:body.length}
     }
     async extract(fields,scope=''){
-        const selectors=(fields||[]).filter(f=>!['URL','Source','Value','Title','Time'].includes(f.type)).map(f=>scope+(f.XPath||'')).filter(Boolean)
+        const selectors=(fields||[]).filter(f=>!['URL','Source','Value','Title','Time'].includes(f.type)).filter(f=>scope||f.XPath)
         if(selectors.length){
             const deadline=Date.now()+(this.dynamicWaitMs??15000)
             do{
-                const ready=await this.page.evaluate(paths=>paths.every(x=>{try{return document.evaluate(x,document,null,XPathResult.FIRST_ORDERED_NODE_TYPE,null).singleNodeValue!==null}catch{return true}}),selectors)
+                const ready=await this.page.evaluate(({selectors,scope})=>YunmiDOM.create().ready(selectors,scope),{selectors,scope})
                 if(ready||Date.now()>=deadline)break
                 await this.page.waitForTimeout(200)
             }while(!this.page.isClosed())

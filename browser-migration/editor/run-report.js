@@ -2,13 +2,15 @@ import React from 'react'
 import {labels} from './model.js'
 
 const events={
-    retryWeb:'网页重试',retryTelegram:'Telegram 重试',skipUrl:'跳过失效网址',
+    relocated:'行内字段已重新定位',ambiguous:'候选字段不唯一，已留空',
+    listChanged:'列表已变化，重采当前网址',retryWeb:'网页重试',retryTelegram:'Telegram 重试',skipUrl:'跳过失效网址',
     repeatedPage:'遇到重复页面，结束列表',stalledList:'列表未更新，结束翻页',repeatLink:'跳过重复递归链接'
 }
 export function scheduleNote({missed,partial}) {
     return (missed?' · 连接失败 '+missed+' 轮':'')+(partial?' · 部分会话跳过 '+partial+' 轮':'')
 }
 export function progressText(p) {
+    if (p.resuming) return '正在核对断点 · 已保存 '+p.savedRows+' 条'
     if (p.savedRows) return '已暂存 '+p.savedRows+' 条，继续采集'
     if (p.retry) return events[p.issue]+' · '+p.seconds+' 秒后进行第 '+p.retry+' / 2 次重试'
     if (p.issue) return events[p.issue]||p.issue
@@ -46,4 +48,13 @@ export function ChatReport({stats}) {
             {s.title} ({s.chatId}) · {labels[s.status]} · 检查 {s.scanned} 条，匹配 {s.matched} 条
         </li>)}</ul>
     </details>
+}
+
+export function ResumeDetails({info,notice}) {
+    return <>
+        <p>已保存 {info.count} 条。将从第 {info.source} / {info.total} 个网址继续。
+            {info.batch>0&&<>第 {info.batch} 批已处理 {info.offset} 行。</>}</p>
+        <p>会核对列表内容和顺序。如有变化，仅重新采集当前网址，并替换该网址的旧记录。</p>
+        {notice&&<p>{notice}</p>}
+    </>
 }

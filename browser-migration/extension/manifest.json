@@ -1,13 +1,15 @@
 {
   "manifest_version": 3,
   "name": "Yunmi Collector (Migration Preview)",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Visual web workflows and authorized Telegram history via a local TDLib client.",
   "permissions": [
     "activeTab",
     "scripting",
     "sidePanel",
     "nativeMessaging",
+    "storage",
+    "alarms",
     "cookies",
     "tabs"
   ],

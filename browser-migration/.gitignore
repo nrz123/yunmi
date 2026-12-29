@@ -7,3 +7,4 @@ extension/editor-bundle.css
 extension/data-bundle.js
 
 extension/analysis-bundle.js
+extension/worker-bundle.js

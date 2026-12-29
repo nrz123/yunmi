@@ -1,3 +1,4 @@
+const {checkPage}=require('./page-state.cjs')
 const {createHash}=require('node:crypto')
 
 function validateScroll(config) {
@@ -14,33 +15,11 @@ function validateScroll(config) {
 async function snapshot(page,list,{keyAttribute,containerXPath}) {
     const {rows,bottom,top}=await page.evaluate(({list,keyAttribute,xpath})=>{
         const dom=YunmiDOM.create()
-        const nodes=new Set()
-        for (const xpath of list) {
-            if (!xpath) continue
-            for (const node of dom.getNodes(xpath)) if (node.nodeType===1) nodes.add(node)
-        }
-        if (nodes.size>10000) throw Error('滚动列表过长，请缩小范围')
         const records=[]
-        // Cache sibling positions for the current DOM snapshot only.
-        const positions=new Map(),paths=new Map()
-        function path(node) {
-            if (!node) return ''
-            if (paths.has(node)) return paths.get(node)
-            const parent=node.parentElement
-            if (parent && !positions.has(node)) {
-                const counts=new Map()
-                for (const child of parent.children) {
-                    const n=(counts.get(child.tagName)||0)+1
-                    counts.set(child.tagName,n)
-                    positions.set(child,n)
-                }
-            }
-            const result=path(parent)+'/'+node.tagName+'['+(positions.get(node)||1)+']'
-            paths.set(node,result)
-            return result
-        }
+        const entries=dom.listEntries(list)
+        if (entries.length>10000) throw Error('滚动列表过长，请缩小范围')
         const occurrences=new Map()
-        for (const node of nodes) {
+        for (const {node,path} of entries) {
             const text=(node.innerText??node.textContent).trim()
             const link=node.matches('a')?node:node.querySelector('a')
             const img=node.matches('img')?node:node.querySelector('img')
@@ -50,7 +29,7 @@ async function snapshot(page,list,{keyAttribute,containerXPath}) {
             const occurrence=(occurrences.get(key)||0)+1
             if (keyAttribute && occurrence>1) throw Error('列表中存在重复的唯一标识，请更换属性')
             occurrences.set(key,occurrence)
-            records.push({path:path(node),key,occurrence,content:keyAttribute?content:null})
+            records.push({path,key,occurrence,identity:node.getAttribute('data-id')||node.id,content:keyAttribute?content:null})
         }
         const scroller=xpath?dom.getNodes(xpath)[0]:document.scrollingElement
         const bottom=scroller ? scroller.scrollHeight-scroller.clientHeight : null
@@ -134,12 +113,14 @@ async function settleRows(page,list,config,current,signal,canContinue) {
     return null
 }
 
-async function* scrollList(adapter,list,config,signal,onPage,onStop) {
+async function* scrollList(adapter,list,config,signal,onPage,onStop,web) {
     const windows=new Set()
     const page=adapter.page
     const seen=new Map()
     check(signal)
-    if (!(await adapter.xpaths(list)).length) return
+    const initial=await adapter.xpaths(list)
+    if (web) await checkPage(page)
+    if (!initial.length) return
     let current=await snapshot(page,list,config)
     for (let round=1;current;round++) {
         check(signal)
@@ -155,10 +136,12 @@ async function* scrollList(adapter,list,config,signal,onPage,onStop) {
         if (!added.length && windows.has(windowKey)) return onStop('repeatedPage')
         windows.add(windowKey)
         onPage(round,{scrollRound:round,added:added.length})
-        if (added.length) yield added
+        const skip=web?.batch(round,current.signature,added.length)||0
+        if (added.length>skip) yield added.slice(skip)
         if (round>=config.maxPages) return
         if (adapter.page!==page) throw Error('子流程已切换页面，请在滚动前返回列表')
         current=await waitForRows(page,list,config,current,signal)
+        if (web) await checkPage(page)
         if (current==='stalled') return onStop('stalledList')
     }
 }

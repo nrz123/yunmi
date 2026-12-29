@@ -64,15 +64,12 @@ async function storeAssets(rows,taskId){
     }
     return count
 }
-function checkWriter(result) {
-    const pid=result.writingPid
-    if (!result.partial || !Number.isSafeInteger(pid) || pid<=0) return
-    try { process.kill(pid,0) }
-    catch (e) { if (e.code==='ESRCH') return }
-    throw Error('采集仍在写入，请结束后再修改')
-}
-function revisionOf(saved) {
-    return crypto.createHash('sha256').update(JSON.stringify(saved.step)).digest('hex')
+const {revisionOf,findResume,checkWriter}=require('./web-resume.cjs')
+async function withResultLock(id,callback) {
+    const target=filename(id,'-result'),lock=target+'.lock'
+    const handle=await fs.open(lock,'wx',0o600).catch(e=>{if(e.code==='EEXIST')throw Error('RESULT_BUSY');throw e})
+    try { return await callback(target) }
+    finally { await handle.close();await fs.rm(lock,{force:true}) }
 }
 function parseTask(step){return typeof step==='string'?JSON.parse(step):step}
 async function dispatch(m,{signal,onProgress}={}){
@@ -169,11 +166,17 @@ async function dispatch(m,{signal,onProgress}={}){
             // Only delete the task definition. Historical results and media remain.
             await fs.unlink(target)
             await fs.rm(filename(m.id,'-telegram'),{force:true})
+            await fs.rm(filename(m.id,'-web'),{force:true})
             return {id:m.id,deleted:true}
         }
         case 'load':{
             const task=await read(m.id,'-task')
             return {id:task.id,name:task.name,task:task.step}
+        }
+        case 'resumeInfo':{
+            const saved=await read(m.id,'-task')
+            const match=await findResume(saved,m.task,read)
+            return {resume:match?.info||null}
         }
         case 'run':{
             const saved=await read(m.id,'-task')
@@ -187,7 +190,7 @@ async function dispatch(m,{signal,onProgress}={}){
             const timer=watchRun(reason=>controller.abort(Error(reason)))
             try{
                 const result=await require("./run-workflow.cjs").runWorkflow(saved,parseTask(saved.step),m,{
-                    root,signal:runSignal,read,write,storeAssets,
+                    root,signal:runSignal,read,write,storeAssets,lock:withResultLock,
                     onProgress:p=>{timer.progress(p);onProgress?.(p)}
                 })
                 const {id:resultId,assetCount,downloadDir,warnings,telegramScanned,rows}=result
@@ -245,10 +248,7 @@ async function dispatch(m,{signal,onProgress}={}){
             return {results,total:m.taskId?total:ordered.length,offset}
         }
         case 'deleteResult':{
-            const target=filename(m.id,'-result'),lock=target+'.lock'
-            // Share the mutation lock with row editing, and reject stale views.
-            const handle=await fs.open(lock,'wx',0o600).catch(e=>{if(e.code==='EEXIST')throw Error('RESULT_BUSY');throw e})
-            try{
+            return withResultLock(m.id,async target=>{
                 const raw=await fs.readFile(target).catch(e=>{if(e.code==='ENOENT')throw Error('RESULT_NOT_FOUND');throw e})
                 const revision=crypto.createHash('sha256').update(raw).digest('hex')
                 if(m.revision!==revision)throw Error('RESULT_CHANGED')
@@ -256,14 +256,10 @@ async function dispatch(m,{signal,onProgress}={}){
                 // Never delete the task or the shared per-task media directory.
                 await fs.unlink(target)
                 return {resultId:m.id,deleted:true}
-            }finally{await handle.close();await fs.rm(lock,{force:true})}
+            })
         }
         case 'editResult':{
-            const target=filename(m.id,'-result')
-            // Exclusive local lock prevents two manager windows from overwriting one another.
-            const lock=target+'.lock'
-            const handle=await fs.open(lock,'wx',0o600).catch(e=>{if(e.code==='EEXIST')throw Error('RESULT_BUSY');throw e})
-            try{
+            return withResultLock(m.id,async target=>{
                 const raw=await fs.readFile(target)
                 const revision=crypto.createHash('sha256').update(raw).digest('hex')
                 if(m.revision!==revision)throw Error('RESULT_CHANGED')
@@ -286,7 +282,7 @@ async function dispatch(m,{signal,onProgress}={}){
                 if(Buffer.byteLength(body)>20*1024*1024)throw Error('RESULT_TOO_LARGE')
                 await write(m.id,'-result',result)
                 return {revision:crypto.createHash('sha256').update(body).digest('hex'),count:result.rows.length,updatedAt:result.updatedAt}
-            }finally{await handle.close();await fs.rm(lock,{force:true})}
+            })
         }
         case 'previewMedia':{
             const result=await read(m.id,'-result')

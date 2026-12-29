@@ -37,6 +37,8 @@ test('editor chooses a Telegram source, previews, runs twice and exports without
         }
         if(m.type==='run'){
             runs.push(m)
+            if(!m.confirmTelegram?.length)
+                return {resultId:m.resume?.id||'new',preview:[],count:m.resume?4:5}
             const saved=await read(m.id,'-task')
             const result=await runWorkflow(saved,saved.step,m,{root,read,write,storeAssets,
                 signal:new AbortController().signal,openTelegram:(_,fn)=>fn(session)})
@@ -131,5 +133,24 @@ test('editor chooses a Telegram source, previews, runs twice and exports without
         mode:'scroll',maxPages:10,timeout:5,distance:'screen',containerXPath:'//main',keyAttribute:'data-id'
     })
     assert.equal(await page.getByRole('button',{name:'运行方式'}).count(),0)
+    // Load a saved web task after switching sources. Only explicit Continue
+    // may reuse the checked snapshot. A fresh run never sends a resume token.
+    const task=require('../extension/task-builder.js').makeTask('https://example.com/1',{absXPaths:['//h1']}).step
+    task.steps[0].List.push({value:'https://example.com/2'})
+    const {id,revision}=await dispatch({type:'saveWorkflow',name:'断点测试',task})
+    const partial=require('node:crypto').randomUUID()
+    await write(id,'-web',{id:partial})
+    await write(partial,'-result',{id:partial,taskId:id,partial:true,rows:[[{value:'done'}]],webResume:{revision,source:1,base:1}})
+    await choose('任务','任务管理')
+    await click('断点测试')
+    await click('运行任务')
+    await page.getByText(/将从第 2 \/ 2 个网址继续/).waitFor()
+    await click('继续采集')
+    await page.getByRole('status').filter({hasText:'已完成 4 条记录'}).waitFor()
+    assert.equal(runs.at(-1).resume.id,partial)
+    await click('运行任务')
+    await click('从头运行')
+    await page.getByRole('status').filter({hasText:'已完成 5 条记录'}).waitFor()
+    assert.equal(runs.at(-1).resume,undefined)
     assert.deepEqual(errors,[])
 })
