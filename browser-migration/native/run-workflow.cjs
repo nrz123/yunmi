@@ -70,6 +70,8 @@ async function execute(saved,task,web,session,context) {
             await adapter.start({headless:Boolean(task.headless)||process.env.CI==='true',
                 channel:process.env.YUNMI_NATIVE_CHANNEL??'chrome', proxy:task.proxy,
                 mseOrigin:task.mseOrigin, profileDir:lease?.profileDir})
+            adapter.signal = signal
+            adapter.onProgress = onProgress
             adapter.assetDir = downloadDir
             adapter.assetPrefix = assetPrefix
             signal.addEventListener('abort',closeOnAbort,{once:true})

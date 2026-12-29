@@ -1,3 +1,4 @@
+import {mediaMessage} from '../media-message.cjs'
 import {backgroundCommand,ScheduleStatus} from './TelegramSchedule.jsx'
 import Toolbar from './Toolbar.jsx'
 import {repeat,validateTask,validateSchedule} from '../telegram/schedule.cjs'
@@ -197,12 +198,16 @@ function App({initialTabId}){
   const epoch=pageEpoch.current
   const loop=node&&[...ancestors(root,id),node].findLast(s=>s.nodeName==='LoopAction')
   let input=selection
+  if(type==='video'&&!selection.useLoop){
+   const paths=await command('YUNMI_VIDEO_PATHS',{paths:selection.absXPaths})
+   input={...selection,absXPaths:paths}
+  }
   if(loop){
    const base=await scope(loop)
    const list=loop.List.filter(x=>x.value).map(x=>base+x.value)
-   input=await command('YUNMI_IN_ROWS',{list,selection})
-   if(epoch!==pageEpoch.current)throw Error('网页已切换，请重新选择元素')
+   input=await command('YUNMI_IN_ROWS',{list,selection:input})
   }
+  if(epoch!==pageEpoch.current)throw Error('网页已切换，请重新选择元素')
   const {node:n,selected}=operation(input,type,value,header,!!loop)
   if(['extract','video'].includes(type)&&n===selected&&node?.nodeName==='ExtractDataAction'){
    node.List.push(...selected.List)
@@ -214,6 +219,7 @@ function App({initialTabId}){
   redraw()
   setSelection(null)
   if(epoch===pageEpoch.current)await command('YUNMI_CLEAR')
+  if(type==='video')setNotice('已添加视频字段，点击“运行任务”后保存文件。')
  }
  // Resolve the first row in each enclosing loop, never fall back to an
  // unrelated document-wide element if an ancestor no longer matches.
@@ -229,7 +235,7 @@ function App({initialTabId}){
   return base
  }
  const calc=s=>{let v=String(s?.SampleText??'');for(const r of s?.regs||[]){try{v=v.replace(new RegExp(r.source||'','img'),r.target||'')}catch{}r.result=v}}
- const updata=async(s=node,strict=false)=>{if(!s||!['ExtractDataAction','LoopAction'].includes(s.nodeName))return;const seq=++revision.current;try{const base=await scope(s);let data;if(s.nodeName==='LoopAction'){const paths=await command('YUNMI_XPATHS',{list:s.List.map(x=>base+x.value)});data=await command('YUNMI_EXTRACT',{fields:paths.slice(0,100).map(XPath=>({type:'Text',XPath})),scope:''})}else data=await command('YUNMI_EXTRACT',{fields:s.List,scope:base});if(seq!==revision.current)return;if(s.nodeName==='LoopAction')s.TextList=data.map(d=>d.value);else for(const d of data){const f=s.List.find(x=>x.key===d.key);if(f){f.SampleText=f.type==='VIDEO'?(d.status==='ok'?String(d.value||'').slice(0,2048):'视频预览：'+d.status):String(d.value||'').slice(0,40);calc(f)}}refresh(x=>x+1)}catch(e){if(strict)throw e;setNotice('预览：'+e.message)}}
+ const updata=async(s=node,strict=false)=>{if(!s||!['ExtractDataAction','LoopAction'].includes(s.nodeName))return;const seq=++revision.current;try{const base=await scope(s);let data;if(s.nodeName==='LoopAction'){const paths=await command('YUNMI_XPATHS',{list:s.List.map(x=>base+x.value)});data=await command('YUNMI_EXTRACT',{fields:paths.slice(0,100).map(XPath=>({type:'Text',XPath})),scope:''})}else data=await command('YUNMI_EXTRACT',{fields:s.List,scope:base});if(seq!==revision.current)return;if(s.nodeName==='LoopAction')s.TextList=data.map(d=>d.value);else for(const d of data){const f=s.List.find(x=>x.key===d.key);if(f){f.SampleText=f.type==='VIDEO'?(d.status==='ok'?String(d.value||'').slice(0,2048):'视频预览：'+mediaMessage(d.status)):String(d.value||'').slice(0,40);calc(f)}}refresh(x=>x+1)}catch(e){if(strict)throw e;setNotice('预览：'+e.message)}}
  // A real click on a canvas node is the explicit request to preview that
  // node, not to run its children or the entire workflow.
  const preview=(s=node)=>go(async()=>{

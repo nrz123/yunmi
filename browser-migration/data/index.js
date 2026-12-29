@@ -1,3 +1,4 @@
+import {mediaMessage} from '../media-message.cjs'
 import {openPageEditor} from './PageEditor.jsx'
 import {combinedHistory,distinctHistoryRows} from './history.cjs'
 import {showMedia} from './preview.js'
@@ -119,7 +120,7 @@ function render(){
     }))
     preview.className='cell-edit';cellTd.append(preview)
    }
-   if(f>=0&&row[f].mediaError){const error=el('small','媒体保存失败：'+row[f].mediaError);error.className='error';cellTd.append(error)}
+   if(f>=0&&row[f].mediaError){const error=el('small','媒体保存失败：'+mediaMessage(row[f].mediaError));error.className='error';cellTd.append(error)}
    if(f>=0&&!state.result.batches){const edit=button('编辑',()=>openEdit(index,f,col.label));edit.className='cell-edit';edit.setAttribute('aria-label','编辑第 '+(index+1)+' 行 '+col.label);cellTd.append(edit)}
    tr.append(cellTd)
   }

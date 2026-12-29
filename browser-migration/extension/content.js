@@ -50,6 +50,7 @@
     case 'YUNMI_STOP':{const p=owner;if(p){stopOwner(p);try{p.disconnect()}catch{}}else picker.stop();break}
     case 'YUNMI_CLEAR':picker.clear();break
     case 'YUNMI_SELECT_SIMILAR':value=picker.selectSimilar();if(!value)throw Error('没有待选中的相似元素');break
+    case 'YUNMI_VIDEO_PATHS':value=picker.videoPaths(m.paths);break
     case 'YUNMI_IN_ROWS':value=picker.inRows(m.list,m.selection);break
     case 'YUNMI_XPATHS':value=picker.xpaths(m.list);break
     case 'YUNMI_EXTRACT':value=picker.extract(m.fields,m.scope||'');break

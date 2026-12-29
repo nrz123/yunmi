@@ -47,3 +47,41 @@ test('authorized clear MSE: append muxed video/audio and remux local output',{ti
   assert.equal(await a.page.evaluate(()=>typeof globalThis.__yunmiClearMse),'undefined')
  }finally{await a?.close();if(server)await new Promise(r=>server.close(r));await fs.rm(root,{recursive:true,force:true})}
 })
+
+test('separate clear WebM audio and video tracks are both present in the playable file',{timeout:60000},async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'yunmi-tracks-'))
+ const a=new ChromeAdapter()
+ t.after(async()=>{await a.close();await fs.rm(root,{recursive:true,force:true})})
+ const tracks=[]
+ for(const kind of ['video','audio']){
+  const v=kind==='video'
+  const file=path.join(root,kind+'.webm')
+  const args=v?['color=c=red:s=64x64:r=10:d=2','-c:v','libvpx','-deadline','realtime']:
+    ['sine=frequency=220:duration=2','-c:a','libopus']
+  await ffmpeg(['-hide_banner','-loglevel','error','-f','lavfi','-i',...args,'-f','webm','-live','1',file])
+  tracks.push({mime:kind+'/webm; codecs="'+(v?'vp8':'opus')+'"',data:(await fs.readFile(file)).toString('base64')})
+ }
+ const origin='http://localhost'
+ await a.start({headless:true,channel:'',mseOrigin:origin})
+ a.assetDir=root
+ await a.page.route(origin+'/**',r=>r.fulfill({contentType:'text/html',body:'<video muted></video>'}))
+ await a.open(origin,{waitSeconds:0})
+ await a.page.evaluate(async tracks=>{
+  const source=new MediaSource()
+  const opened=new Promise(resolve=>source.onsourceopen=resolve)
+  document.querySelector('video').src=URL.createObjectURL(source)
+  await opened
+  await Promise.all(tracks.map(async({mime,data})=>{
+   const sb=source.addSourceBuffer(mime)
+   const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0))
+   for(const part of [bytes.slice(0,96),bytes.slice(96)]) {
+    await new Promise((resolve,reject)=>{sb.onupdateend=resolve;sb.onerror=reject;sb.appendBuffer(part)})
+   }
+  }))
+  source.endOfStream()
+ },tracks)
+ const [[field]]=await run([{nodeName:'ExtractDataAction',List:[{key:'v',type:'VIDEO',XPath:'//video'}]}],a)
+ assert.equal(field.mediaMethod,'mse',field.mediaError)
+ const info=await ffmpeg(['-hide_banner','-xerror','-i',path.join(root,field.value),'-map','0:v','-map','0:a','-f','null','-'])
+ assert.match(info,/Video: vp8/);assert.match(info,/Audio: opus/)
+})

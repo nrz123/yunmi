@@ -76,6 +76,17 @@ test('React workflow editor renders all 11 original property panels and supports
   await p.waitForFunction(()=>document.querySelector('[role=status]')?.textContent==='已绑定目标网页')
   await p.getByRole('switch').click()
   await p.waitForFunction(()=>document.querySelector('[role=status]')?.textContent==='编辑模式已启用')
+  await tab.evaluate(()=>document.body.insertAdjacentHTML('beforeend',
+    '<div class="player"><video id="film" preload="none" src="/clip.webm"></video><button id="cover">Play</button></div>'))
+  await tab.locator('#cover').click()
+  await p.getByRole('button',{name:'采集视频',exact:true}).click()
+  await p.getByRole('status').filter({hasText:'已添加视频字段'}).waitFor()
+  await p.getByRole('button',{name:'任务',exact:true}).click()
+  const [exported]=await Promise.all([p.waitForEvent('download'),p.getByRole('menuitem',{name:'导出任务',exact:true}).click()])
+  const videoField=JSON.parse(await fs.readFile(await exported.path(),'utf8')).step.steps[0].steps[0].List[0]
+  assert.equal(videoField.type,'VIDEO')
+  assert.equal(await tab.locator('xpath='+videoField.XPath).getAttribute('id'),'film')
+  await p.getByLabel('删除当前节点').click()
   await tab.locator('h1').click()
   await p.getByRole('button',{name:'采集数据',exact:true}).click()
   await p.locator('.canvas .step').filter({hasText:'提取数据'}).waitFor()

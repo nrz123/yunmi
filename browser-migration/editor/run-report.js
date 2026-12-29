@@ -1,3 +1,4 @@
+import {mediaMessage} from '../media-message.cjs'
 import React from 'react'
 import {labels} from './model.js'
 
@@ -10,6 +11,8 @@ export function scheduleNote({missed,partial}) {
     return (missed?' · 连接失败 '+missed+' 轮':'')+(partial?' · 部分会话跳过 '+partial+' 轮':'')
 }
 export function progressText(p) {
+    if (p.media==='mse') return '正在等待完整音视频分段 · 已接收 '+(p.bytes/1048576).toFixed(1)+' MiB'
+    if (p.media==='download') return '正在保存视频文件'
     if (p.resuming) return '正在核对断点 · 已保存 '+p.savedRows+' 条'
     if (p.savedRows) return '已暂存 '+p.savedRows+' 条，继续采集'
     if (p.retry) return events[p.issue]+' · '+p.seconds+' 秒后进行第 '+p.retry+' / 2 次重试'
@@ -33,6 +36,10 @@ const warnings={
 }
 export function completionText(r) {
     const details=['已完成 '+r.count+' 条记录','媒体文件 '+(r.assetCount||0)+' 个']
+    if (r.mediaFailures) {
+        const reason=r.mediaError||r.preview?.flat().find(f=>f.mediaError)?.mediaError
+        details.push('媒体保存失败 '+r.mediaFailures+' 项'+(reason?'，'+mediaMessage(reason):'，请查看完整数据表'))
+    }
     if (r.telegramScanned!=null) details.push('Telegram 已检查 '+r.telegramScanned+' 条')
     for(const [key,n] of Object.entries(r.recovery||{})) if(events[key]) details.push(events[key]+' '+n+' 次')
     for (const code of r.warnings||[]) if (warnings[code]) details.push(warnings[code])

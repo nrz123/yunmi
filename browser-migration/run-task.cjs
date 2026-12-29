@@ -254,21 +254,29 @@ class Workflow {
                 const records=await a.extract(step.List||[],state.scope)
                 if (this.web && a.page && (before!==a.page.url() || records.some(f=>f.status==='not_found')))
                     await checkPage(a.page)
+                const media=new Map()
                 for(const field of records){
                     if (field.relocated) this.report('relocated')
                     if (field.status==='ambiguous') this.report('ambiguous')
                     if(field.type==='VIDEO'){
-                        if(field.status==='ok'&&/^(https?:|blob:)/i.test(String(field.value||''))){
-                            try{
-                                const downloaded=await a.downloadMedia(field.value)
-                                Object.assign(field,downloaded,{asset:true,status:'ok'})
-                            }catch(error){field.status='media_error';field.mediaError=String(error.message||error).slice(0,300)}
-                        }else if(field.status!=='ok'){
-                            field.mediaError=field.status==='media_not_ready'?'MEDIA_NOT_READY':field.status==='unsupported_media'?'UNSUPPORTED_MEDIA':field.error||field.status
+                        const url=field.value
+                        if(field.status!=='ok'||!/^(https?:|blob:)/i.test(url||'')){
+                            field.mediaError=field.error||String(field.status==='ok'?'INVALID_MEDIA_URL':field.status).toUpperCase()
+                        }else{
+                            if(!media.has(url)){
+                                this.options.onProgress?.({media:'download'})
+                                try{media.set(url,{...await a.downloadMedia(url),asset:true})}
+                                catch(error){
+                                    if(this.signal?.aborted)throw Error('TASK_CANCELLED')
+                                    media.set(url,{mediaError:String(error.message||error).split('\n')[0].slice(0,300)})
+                                }
+                            }
+                            Object.assign(field,media.get(url))
                         }
+                        if(field.mediaError){field.status='media_error';field.value=''}
                     }
                     let value=String(field.value??'')
-                    for(const reg of field.asset?[]:field.regs||[]){try{value=value.replace(new RegExp(reg.source||'','img'),reg.target||'')}catch{}}
+                    for(const reg of field.asset||field.mediaError?[]:field.regs||[]){try{value=value.replace(new RegExp(reg.source||'','img'),reg.target||'')}catch{}}
                     field.value=value
                     if(field.out&&field.status!=='media_error'&&!field.asset&&(!field.status||field.status==='ok')){
                         this.enqueue(field.out,value,state.depth)

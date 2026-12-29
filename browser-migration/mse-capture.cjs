@@ -13,7 +13,7 @@ function installMseCapture({origin,limit=64*1024*1024}){
  const discard=(record,reason)=>{
   if(record.error)return
   record.error=reason
-  for(const t of record.tracks){used-=t.size+(t.pending?.byteLength||0);t.size=0;t.parts=[];t.pending=null}
+  for(const t of record.tracks){used-=t.size+(t.pending?.byteLength||0);t.size=0;t.parts=[];t.pending=null;t.blob=null}
  }
  const block=()=>{protectedPage=true;for(const record of new Set(urls.values()))discard(record,'MSE_PROTECTED_MEDIA')}
  document.addEventListener('encrypted',block,true)
@@ -45,7 +45,7 @@ function installMseCapture({origin,limit=64*1024*1024}){
      }catch{discard(record,'MSE_CAPTURE_FAILED')}
     }
     const result=Reflect.apply(append,this,arguments)
-    if(bytes&&!record.error){t.pending=bytes;used+=bytes.byteLength}
+    if(bytes&&!record.error){t.blob=null;t.pending=bytes;used+=bytes.byteLength}
     return result
    }
    buffer.addEventListener('updateend',()=>{
@@ -94,7 +94,8 @@ function installMseCapture({origin,limit=64*1024*1024}){
   if(!info.ready||info.error)throw Error(info.error||'MSE_INCOMPLETE')
   const track=urls.get(url).tracks[index]
   if(!track||!Number.isSafeInteger(offset)||offset<0||offset>=track.size||!Number.isSafeInteger(length)||length<1||length>1024*1024)throw Error('MSE_INVALID_CHUNK')
-  const blob=new Blob(track.parts).slice(offset,offset+length)
+  track.blob??=new Blob(track.parts)
+  const blob=track.blob.slice(offset,offset+length)
   return new Promise((resolve,reject)=>{
    const reader=new FileReader()
    reader.onload=()=>resolve(String(reader.result).split(',')[1])
@@ -127,7 +128,10 @@ async function collectMse(adapter,url){
  let info=await inspect()
  if(!info.known)return null
  const deadline=Date.now()+(adapter.mseWaitMs??60000)
+ let reported=-1
  while(!info.ready&&!info.error&&Date.now()<deadline){
+  const bytes=info.tracks.reduce((n,t)=>n+t.size,0)
+  if(bytes!==reported){adapter.onProgress?.({media:'mse',bytes});reported=bytes}
   await page.waitForTimeout(250);info=await inspect()
   if(!info.known)throw Error('MSE_SOURCE_LOST')
  }
@@ -155,14 +159,14 @@ async function collectMse(adapter,url){
    assertClear(data,t.type)
    const input=path.join(tmp,'track-'+i+'.'+ext)
    await fs.writeFile(input,data,{mode:0o600})
-   args.push('-i',input)
+   args.push('-protocol_whitelist','file,pipe','-f',ext==='mp4'?'mov':'matroska','-i',input)
   }
   const last=await inspect()
-  if(last.error||!last.ready)throw Error(last.error||'MSE_INCOMPLETE')
+  if(last.error||!last.ready||JSON.stringify(last.tracks)!==JSON.stringify(info.tracks))throw Error(last.error||'MSE_INCOMPLETE')
   // Only remux the authorized clear tracks; no decryption flags or external URLs.
   const output=path.join(tmp,'output.'+ext)
   for(let i=0;i<info.tracks.length;i++)args.push('-map',i+':v?','-map',i+':a?')
-  await ffmpeg(['-hide_banner','-loglevel','error','-xerror','-protocol_whitelist','file,pipe',...args,'-c','copy','-y',output])
+  await ffmpeg(['-hide_banner','-loglevel','error','-xerror',...args,'-c','copy','-y',output])
   const body=await fs.readFile(output)
   if(!body.length||body.length>70*1024*1024)throw Error('MSE_INVALID_OUTPUT')
   const hash=crypto.createHash('sha256').update(body).digest('hex'),name=hash+'.'+ext

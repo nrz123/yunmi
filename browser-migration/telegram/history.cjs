@@ -86,7 +86,7 @@ async function project(session, step, chat, message, options) {
     }))
     if (step.media && file && !options.preview) {
         const field = row.find(f => f.key === 'telegram.path')
-        Object.assign(field, await saveFile(session, file, name, options))
+        Object.assign(field, await saveFile(session, file, name, options, type))
     }
     return row
 }

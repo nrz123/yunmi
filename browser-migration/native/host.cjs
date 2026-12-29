@@ -42,7 +42,12 @@ const summary=rows=>{
         preview.push(fields)
         if(budget<0)break
     }
-    return {count:rows.length,preview,mediaFailures:rows.reduce((n,row)=>n+row.filter(f=>f.mediaError).length,0)}
+    let mediaFailures=0,mediaError
+    for(const row of rows)for(const field of row)if(field.mediaError){
+        mediaFailures++
+        mediaError??=String(field.mediaError).slice(0,200)
+    }
+    return {count:rows.length,preview,mediaFailures,mediaError}
 }
 async function storeAssets(rows,taskId){
     const dir=path.join(os.homedir(),'Downloads','Yunmi',taskId)

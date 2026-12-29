@@ -343,6 +343,63 @@ function image(node) {
     canvas.getContext('2d').drawImage(node, 0, 0)
     return canvas.toDataURL()
 }
+// A click often lands on a poster or playback control layered above <video>.
+// Stay within the selected row, and never pick the first of several players.
+function mediaTarget(node,scope='') {
+    const direct=node.closest('video,audio')
+    if(direct)return {media:direct}
+    const link=node.closest('a[href]')
+    if(link && /\.(mp4|m4v|webm|mov|ogv|mkv|avi|mp3|wav|m4a|ogg|m3u8|mpd)$/i.test(link.pathname))return {media:link}
+    const row=scope?getNodes(scope)[0]:null
+    let box=node
+    for(let depth=0;box&&depth<=5;depth++,box=box.parentElement){
+        if(depth && box.matches('body,html,main'))break
+        const candidates=box.querySelectorAll('video,audio')
+        if(candidates.length>1)return {status:'ambiguous_media'}
+        if(candidates.length===1){
+            const media=candidates[0]
+            if(!depth || /player|video|media/i.test(box.id+' '+box.getAttribute('class')) || box.matches('figure,[data-player]'))
+                return {media}
+            const a=node.getBoundingClientRect(),b=media.getBoundingClientRect()
+            const x=a.left+a.width/2,y=a.top+a.height/2
+            if(a.width && a.height && x>=b.left && x<b.right && y>=b.top && y<b.bottom)return {media}
+        }
+        if(box===row)break
+    }
+    return {status:node.matches('img')?'not_video':'media_not_ready'}
+}
+function videoPaths(paths){
+    // SVG controls are in a different namespace from HTML. Use the actual
+    // clicked element while it is still connected, then save the player path.
+    const clicked=[...selects]
+    return [...new Set(paths.map((xpath,index)=>{
+        const selected=clicked[index]
+        const node=selected?.isConnected && absXPaths[index] && toXPath(absXPaths[index])===xpath
+            ? selected : getNodes(xpath)[0]
+        if(!node)throw Error('选中元素已变化，请重新选择播放器')
+        const {media,status}=mediaTarget(node)
+        if(status==='ambiguous_media')throw Error('匹配到多个播放器，请直接选择目标视频')
+        if(status==='not_video')throw Error('只找到了图片，请先打开视频，再选择播放器')
+        return media && media!==node ? toXPath(nodeXPath(media)) : xpath
+    }))]
+}
+function videoSource(node,scope){
+    const {media,status}=mediaTarget(node,scope)
+    if(!media)return {status}
+    if(media.mediaKeys || media.srcObject)return {status:'unsupported_media'}
+    const attr=(el,key)=>el?.getAttribute(key)?.trim()
+    const sources=[...media.querySelectorAll('source')]
+    const child=sources.find(s=>attr(s,'src')&&(!s.type||media.canPlayType(s.type)))
+        ||sources.find(s=>attr(s,'src')||attr(s,'data-src'))
+    // Resolving an empty src property would yield the HTML document URL.
+    const current=media.currentSrc && (media.currentSrc!==location.href||attr(media,'src')) ? media.currentSrc : ''
+    const src=media.matches('a')?media.href:(node.matches('source')&&attr(node,'src')) ||
+        current || attr(media,'src') || attr(child,'src') || attr(media,'data-src') || attr(child,'data-src')
+    if(!src)return {status:'media_not_ready'}
+    const url=new URL(src,document.baseURI)
+    if(!['https:','http:','blob:'].includes(url.protocol)||url.username||url.password)return {status:'unsupported_media'}
+    return {status:'ok',value:url.href}
+}
 function locate(field,scope) {
     const primary=getNodes(scope+(field.XPath||''))[0]
     const hint=field.hint
@@ -382,15 +439,9 @@ function extract(fields, scope = '') {
                         case 'Html': value = node.outerHTML; break
                         case 'IMG': value = image(node); break
                         case 'VIDEO': {
-                            if (node.tagName === 'IMG') value = image(node)
-                            else {
-                                const media = node.matches('video,audio')?node:node.closest('video,audio')||node.querySelector('video,audio')
-                                if(media?.mediaKeys||media?.srcObject){status='unsupported_media';break}
-                                const source=node.matches('source')?node:null
-                                const src=source?.src||media?.currentSrc||media?.src||media?.querySelector('source[src]')?.src||''
-                                if (/^(https?:|blob:)/i.test(src)) value = src
-                                else status = src?'unsupported_media':'media_not_ready'
-                            }
+                            const result=videoSource(node,scope)
+                            status=result.status
+                            value=result.value||''
                             break
                         }
                         default: value = node.getAttribute(field.type); break
@@ -445,7 +496,7 @@ function operate(xpath, events) {
         return true
     } finally {paused=false}
 }
-return {getNodes,nodeXPath,toXPath,listEntries,xpaths,inRows,ready,extract,edit,operate,fill,
+return {getNodes,nodeXPath,toXPath,listEntries,xpaths,inRows,videoPaths,ready,extract,edit,operate,fill,
     start:()=>setListener(document),stop:()=>clearListener(document),clear,selectSimilar}
 }
 global.YunmiDOM = Object.freeze({create})

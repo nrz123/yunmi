@@ -2,6 +2,18 @@
 
 This branch replaces Electron's embedded WebContentsView and IPC bridge with a Chrome extension UI plus a local Native Messaging runner. The original Electron application and its `src/browser.js` task JSON remain unchanged on the main branch. The extension is not an iframe browser: it controls the user's real Chrome tab for element selection/preview and launches a separate, isolated Chrome context for task execution (visible by default; optional headless mode).
 
+## 0.8.2 · 视频采集修复
+
+同时更新扩展和本地服务，运行 `npm.cmd run build:editor` 后重新加载扩展，刷新已打开的目标网页。若旧任务的 XPath 指向会消失的封面或播放按钮，请重新点选一次视频。
+
+1. 打开有权保存的视频详情页，加载播放器后开启编辑模式。优先点选视频画面。点到封面或按钮时，云觅会尝试定位同一播放器。只有图片或同时匹配多个播放器时会提示重新选择。
+2. 点击 **采集视频** 把字段加入流程，再点 **运行任务** 下载。运行使用独立浏览器，需登录的页面请先在任务的专用会话中正常登录。结果可在 **数据 → 采集数据管理** 中预览，文件保存在用户主目录的 `Downloads/Yunmi/<任务编号>`。
+3. 网页直链支持单次返回或连续的 HTTP 206 字节区间，最多 128 段。每段核对起止字节、总大小及服务器提供的版本标识。重复分段、内容变化或格式不符时停止保存该字段。任务完成提示和数据表显示失败原因。
+4. 普通 Blob 可以直接读取。已获授权的未加密 MSE 视频需要在 **工具 → 浏览器设置 → MSE 授权网站** 选择当前网站，然后重新运行。播放器必须在任务浏览器中实际加载并在 60 秒内完整结束，否则不会导出残缺文件。不能直接采集直播、受保护内容或从 HLS/DASH 播放列表重建视频。
+5. Telegram 需勾选 **提取字段与附件 → 下载附件**。对视频及视频留言按内容识别扩展名，缺少文件后缀也可识别 MP4、WebM 等格式。已采过的增量消息不会自动重新下载。
+
+直链与 Telegram 附件上限均为 100 MiB，普通 Blob 为 20 MiB，MSE 为每页 64 MiB。文件格式校验不等于验证每一帧，浏览器不支持的编码需在本地播放器中查看。
+
 ## 0.8.1 · 操作与数据修复
 
 请同时更新本地服务和扩展。重新构建并加载扩展后，刷新之前打开的目标网页，再重新打开编辑器。本次未增加扩展权限。
@@ -214,7 +226,7 @@ The full editor remembers editing intent across navigation within the same autho
 In the data manager, choose a historical result and click 删除整次采集结果. After confirmation, the complete result JSON is permanently deleted, independently of filters or selected rows. The original task, other runs and shared media files are retained. The deletion uses the same revision check and lock as row edits. Export a backup first if needed.
 
 ## Video collection (0.3.13)
-In editing mode select a video, source element or wrapper containing a video and click 采集视频, or set an extraction field to 抓取视频. Running the task saves ordinary downloadable video/audio files by content hash in Downloads/Yunmi/<task-id>. Common direct formats, normal HTTP redirects and ordinary document-accessible Blob files are supported; direct files are limited to 100 MiB, ordinary Blobs to 20 MiB. The result marks failed fields and the data manager can open the media folder. No MediaSource interception, protected stream capture, HLS/DASH reconstruction or DRM bypass. Download limits are checked after Playwright receives a direct HTTP response, not a hard network-memory cap. Videos requiring a separate browser login need authorized cookies configured in the task.
+In editing mode select a video, source element or wrapper containing a video and click 采集视频, or set an extraction field to 抓取视频. Running the task saves ordinary downloadable video/audio files by content hash in Downloads/Yunmi/<task-id>. Common direct formats, normal HTTP redirects and ordinary document-accessible Blob files are supported; direct files are limited to 100 MiB, ordinary Blobs to 20 MiB. The result marks failed fields and the data manager can open the media folder. MediaSource collection requires a separate opt-in as described below. Protected streams and HLS/DASH playlist reconstruction are excluded. Download limits are checked after Playwright receives a direct HTTP response, not a hard network-memory cap. Videos requiring a separate browser login need authorized cookies configured in the task.
 
 ## Authorized MSE collection (0.3.14)
 To reuse the original createObjectURL → MediaSource.addSourceBuffer → appendBuffer → FFmpeg route, set **MSE 授权网站** in browser settings to an exact origin such as https://example.com (or select 使用当前网站). The default is off. Only that top-level origin in the isolated task browser is instrumented before its page scripts. Select a VIDEO extraction field as usual; playback and fetching are left to the page, and the task waits up to 60 seconds for an ended source with successful buffer appends. Clear MP4/WebM tracks are remuxed without re-encoding. Capture is capped at 64 MiB per document; incomplete streams, timeline edits, unsupported formats, EME/encrypted signals and common encryption markers fail rather than exporting partial media. This is not a universal encryption detector and must only be used on media you are authorized to collect. It does not force playback, seek, intercept DRM keys, bypass protections, capture worker-created MSE or support live streams without an end. Direct and ordinary Blob downloads remain available. Install the new FFmpeg dependency before rebuilding.
