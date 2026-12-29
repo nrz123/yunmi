@@ -6,6 +6,7 @@ const {run}=require('../run-task.cjs')
 const {ChromeAdapter}=require('../chrome-adapter.cjs')
 const {runResults}=require('../native/run-results.cjs')
 const {combinedHistory}=require('../data/history.cjs')
+const {translate}=require('../telegram/session.cjs')
 const {collectBatch}=require('../telegram/batch.cjs')
 const {repeat}=require('../telegram/schedule.cjs')
 const {defaults}=require('../telegram/schema.cjs')
@@ -178,4 +179,13 @@ test('three bad URLs stop further requests, last failure never forwards stale pa
     const click={nodeName:'ClickAction',XPath:'//button',WaitSeconds:0}
     await assert.rejects(run([navigate(['ok','bad','']),click],adapter),{code:404})
     assert.equal(clicks,0)
+})
+
+test('Telegram temporary status survives both client and session translation, rate limits stay explicit',()=>{
+    const translated=code=>translate(translate(error(code)))
+    assert.equal(translated(503).temporary,true)
+    assert.ok(!translated(401).temporary)
+    const limit=translate(translate(Object.assign(Error('Too Many Requests: retry after 70'),{code:429})))
+    assert.equal(limit.retryAfter,70)
+    assert.ok(!limit.temporary)
 })

@@ -2,6 +2,7 @@
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const crypto = require('node:crypto')
+const {temporary}=require('../recovery.cjs')
 const loginHint = '请在 browser-migration 目录运行 npm run telegram:login，再刷新会话'
 let tdl
 
@@ -53,7 +54,8 @@ function translate(error) {
     }
     if (code === 403 || code === 404) return Object.assign(Error('Telegram 会话不存在或账号无权访问'),{code})
     if (/API_ID_INVALID/.test(error?.message)) return Error('Telegram 应用凭据无效，请检查本地 app.json')
-    if (error?._ === 'error' || typeof code === 'number') return Object.assign(Error('Telegram 请求失败，错误码 '+code),{code})
+    if (error?._ === 'error' || typeof code === 'number')
+        return Object.assign(Error('Telegram 请求失败，错误码 '+code),{code,temporary:temporary(error)})
     return error
 }
 
@@ -102,4 +104,4 @@ async function withSession(root, callback, {signal, setup, login, timeout=60000,
         finally { await handle.close(); await fs.rm(lock,{force:true}) }
     }
 }
-module.exports = {withSession, createClient, library}
+module.exports = {withSession, createClient, library, translate}
