@@ -46,15 +46,18 @@ function createClient(dir, config) {
 
 function translate(error) {
     const code = error?.code
-    if (code === 401) return Error(loginHint)
-    if (code === 429) return Error('Telegram 请求过于频繁，请稍后重试')
+    if (code === 401) return Object.assign(Error(loginHint),{code})
+    if (code === 429) {
+        const seconds=error.retryAfter || Number(/(?:retry after |FLOOD_WAIT_)(\d+)/i.exec(error.message)?.[1])
+        return Object.assign(Error('Telegram 请求过于频繁，请稍后重试'),{code,retryAfter:seconds})
+    }
     if (code === 403 || code === 404) return Object.assign(Error('Telegram 会话不存在或账号无权访问'),{code})
     if (/API_ID_INVALID/.test(error?.message)) return Error('Telegram 应用凭据无效，请检查本地 app.json')
-    if (error?._ === 'error' || typeof code === 'number') return Error('Telegram 请求失败，错误码 '+code)
+    if (error?._ === 'error' || typeof code === 'number') return Object.assign(Error('Telegram 请求失败，错误码 '+code),{code})
     return error
 }
 
-async function withSession(root, callback, {signal, setup, login, timeout=60000}={}) {
+async function withSession(root, callback, {signal, setup, login, timeout=60000, flushOnCancel=false}={}) {
     const dir = path.join(root,'telegram')
     await fs.mkdir(dir,{recursive:true,mode:0o700})
     if (!(await fs.lstat(dir)).isDirectory()) throw Error('无效的 Telegram 会话目录')
@@ -73,7 +76,7 @@ async function withSession(root, callback, {signal, setup, login, timeout=60000}
             signal?.addEventListener('abort',abort,{once:true})
             if (signal?.aborted) abort()
             client.on('error', () => reject(Error('TDLib 初始化或运行失败，请检查本地配置和会话占用情况')))
-            timer = setTimeout(() => reject(Error('Telegram 连接超时，请检查网络和登录状态')),timeout)
+            timer = setTimeout(() => reject(Object.assign(Error('Telegram 连接超时，请检查网络和登录状态'),{temporary:true})),timeout)
         })
         // Never let tdl default to prompting on native messaging stdin/stdout.
         const requireLogin = () => { throw Error(loginHint) }
@@ -84,7 +87,12 @@ async function withSession(root, callback, {signal, setup, login, timeout=60000}
             accountId: String(me.id), files:path.join(dir,'files'),
             invoke: request => client.invoke(request).catch(e => { throw translate(e) })
         }
-        return await Promise.race([callback(session), interrupted])
+        const running=Promise.resolve(callback(session))
+        try { return await Promise.race([running, interrupted]) }
+        finally {
+            // A cancelled workflow may still be saving its last completed rows.
+            if (signal?.aborted && flushOnCancel) await running.catch(()=>{})
+        }
     } catch (e) {
         throw translate(e)
     } finally {

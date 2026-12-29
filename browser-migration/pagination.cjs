@@ -56,17 +56,17 @@ async function advance(page,list,config,previous,signal) {
         if (candidate===current.signature) return current
         candidate=current.signature
     }
-    throw Error('翻页后列表未更新，请检查下一页 XPath 或延长等待时间')
+    return 'stalled'
 }
 
-async function* pages(adapter,list,config,signal,onPage) {
+async function* pages(adapter,list,config,signal,onPage,onStop=()=>{}) {
     if (config===undefined) {
         yield await adapter.xpaths(list)
         return
     }
     validatePagination(config)
     if (config.mode==='scroll') {
-        yield* scrollList(adapter,list,config,signal,onPage)
+        yield* scrollList(adapter,list,config,signal,onPage,onStop)
         return
     }
     const page=adapter.page
@@ -74,13 +74,14 @@ async function* pages(adapter,list,config,signal,onPage) {
     if (!(await adapter.xpaths(list)).length) return
     let current=await snapshot(page,list)
     for (let n=1;current && current.targets.length;n++) {
-        if (seen.has(current.signature)) return
+        if (seen.has(current.signature)) return onStop('repeatedPage')
         seen.add(current.signature)
         onPage(n)
         yield current.targets
         if (n===config.maxPages) return
         if (page!==adapter.page) throw Error('子流程已切换页面，请在翻页前返回列表')
         current=await advance(page,list,config,current.signature,signal)
+        if (current==='stalled') return onStop('stalledList')
     }
 }
 

@@ -16,7 +16,8 @@ async function combinedHistory(native, taskId, onProgress) {
     } while (offset < total)
     if (!runs.size || runs.size !== total) throw Error('RESULT_CHANGED')
 
-    const batches = [...runs.values()].sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)))
+    const batches = [...runs.values()].filter(b=>!b.partial).sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)))
+    if (!batches.length) throw Error('仅有未完成的快照，请单独查看')
     const rows = []
     let size = 0
     for (const batch of batches) {

@@ -7,7 +7,7 @@ const {spawn}=require('node:child_process')
 const http=require('node:http')
 const {makeTask}=require('../extension/task-builder.js')
 const origin='chrome-extension://'+'a'.repeat(32)+'/'
-function send(root,msg,caller=origin){
+function send(root,msg,caller=origin,stopAt){
     return new Promise((resolve,reject)=>{
         const p=spawn(process.execPath,[path.join(__dirname,'../native/host.cjs'),caller],{env:{...process.env,YUNMI_NATIVE_DATA:root,YUNMI_NATIVE_CHANNEL:''}})
         let buffer=Buffer.alloc(0),messages=[],err=''
@@ -17,7 +17,15 @@ function send(root,msg,caller=origin){
             while(buffer.length>=4){
                 const n=buffer.readUInt32LE(0)
                 if(buffer.length<n+4)break
-                messages.push(JSON.parse(buffer.subarray(4,n+4).toString('utf8')))
+                const message=JSON.parse(buffer.subarray(4,n+4).toString('utf8'))
+                messages.push(message)
+                if(stopAt && stopAt(message.progress)){
+                    stopAt=null
+                    const frame=Buffer.from(JSON.stringify({type:'cancel'}))
+                    const header=Buffer.alloc(4)
+                    header.writeUInt32LE(frame.length)
+                    p.stdin.write(Buffer.concat([header,frame]))
+                }
                 buffer=buffer.subarray(n+4)
             }
         });p.stderr.on('data',d=>err+=d)
@@ -151,4 +159,25 @@ test('persistent dedicated profile retains normal site login across browser rest
         await new Promise(r=>server.close(r))
         await fs.rm(root,{recursive:true,force:true})
     }
+})
+
+test('stop during a long wait saves the current row before acknowledging cancellation',{timeout:60000},async t=>{
+    const root=await fs.mkdtemp(path.join(os.tmpdir(),'yunmi-cancel-'))
+    t.after(()=>fs.rm(root,{recursive:true,force:true}))
+    await fs.writeFile(path.join(root,'origin.json'),JSON.stringify({origin}))
+    const server=http.createServer((req,res)=>res.end('<h1>saved before stop</h1>'))
+    await new Promise(r=>server.listen(0,'127.0.0.1',r))
+    t.after(()=>server.close())
+    const url='http://127.0.0.1:'+server.address().port
+    const task=makeTask(url,{useLoop:false,absXPaths:['//h1']}).step
+    task.steps.push({nodeName:'WaitAction',LoopTime:2,WaitSeconds:60,key:'wait',steps:[]})
+    const saved=await send(root,{type:'saveWorkflow',task})
+    const result=await send(root,{type:'run',id:saved.id},origin,p=>p?.nodeName==='WaitAction')
+    assert.equal(result.ok,false)
+    assert.equal(result.error,'TASK_CANCELLED')
+    const history=await send(root,{type:'listResults',taskId:saved.id})
+    assert.equal(history.total,1)
+    assert.equal(history.results[0].partial,true)
+    const page=await send(root,{type:'resultPage',id:history.results[0].id})
+    assert.equal(page.rows[0][0].value,'saved before stop')
 })

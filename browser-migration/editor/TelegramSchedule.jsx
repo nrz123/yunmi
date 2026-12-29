@@ -1,12 +1,15 @@
 import React,{useState} from 'react'
-import {Button,InputNumber,Modal,Space} from 'antd'
+import {DownOutlined} from '@ant-design/icons'
+import {Dropdown,InputNumber,Modal,Space} from 'antd'
 
 export default function TelegramSchedule({busy,start}) {
     const [open,setOpen]=useState(false)
     const [minutes,setMinutes]=useState(15)
     const [rounds,setRounds]=useState(4)
     return <>
-        <Button disabled={busy} onClick={()=>setOpen(true)}>定时采集</Button>
+        <Dropdown.Button disabled={busy} type="primary" trigger={['click']} onClick={()=>start()}
+            icon={<DownOutlined/>} buttonsRender={([run,more])=>[run,React.cloneElement(more,{'aria-label':'运行方式'})]}
+            menu={{items:[{key:'schedule',label:'定时采集',onClick:()=>setOpen(true)}]}}>运行任务</Dropdown.Button>
         <Modal title="Telegram 定时采集" open={open} onCancel={()=>setOpen(false)}
             okText="确认范围" cancelText="取消" onOk={()=>{setOpen(false);start({minutes,rounds})}}>
             <Space direction="vertical">
@@ -15,7 +18,7 @@ export default function TelegramSchedule({busy,start}) {
                     value={minutes} onChange={setMinutes}/> 分钟</label>
                 <label>共运行 <InputNumber aria-label="定时采集次数" min={2} max={48} precision={0}
                     value={rounds} onChange={setRounds}/> 次</label>
-                <p>请保持此编辑器打开。关闭窗口、点击“停止运行”、任务配置更改或采集出错后停止。浏览器休眠可能延迟下一轮。</p>
+                <p>请保持此编辑器打开。关闭窗口、手动停止、修改任务或连续 3 轮连接失败会结束定时采集。</p>
             </Space>
         </Modal>
     </>

@@ -4,6 +4,7 @@ const os=require('node:os')
 const path=require('node:path')
 const crypto=require('node:crypto')
 const {randomUUID}=require('node:crypto')
+const {watchRun}=require('../extension/native-client.js')
 const {makeTask}=require('../extension/task-builder.js')
 const profiles=require('./profiles.cjs')
 const telegram=require('../telegram/schema.cjs')
@@ -63,11 +64,18 @@ async function storeAssets(rows,taskId){
     }
     return count
 }
+function checkWriter(result) {
+    const pid=result.writingPid
+    if (!result.partial || !Number.isSafeInteger(pid) || pid<=0) return
+    try { process.kill(pid,0) }
+    catch (e) { if (e.code==='ESRCH') return }
+    throw Error('采集仍在写入，请结束后再修改')
+}
 function revisionOf(saved) {
     return crypto.createHash('sha256').update(JSON.stringify(saved.step)).digest('hex')
 }
 function parseTask(step){return typeof step==='string'?JSON.parse(step):step}
-async function dispatch(m,{signal,onProgress,abort}={}){
+async function dispatch(m,{signal,onProgress}={}){
     if(!m||typeof m!=='object')throw new Error('INVALID_MESSAGE')
     if(['analysisList','analysisLoad','analysisSave','analysisDelete','analysisColumns','analysisGraph'].includes(m.type))return require('./analysis.cjs').analysis(root,m,{signal})
     switch(m.type){
@@ -174,17 +182,21 @@ async function dispatch(m,{signal,onProgress,abort}={}){
                     throw Error('任务配置已更改，定时采集已停止，请重新确认')
                 require('../telegram/schedule.cjs').validateTask(parseTask(saved.step))
             }
-            const controller=signal?null:new AbortController()
-            const timeout=setTimeout(()=>abort?abort('TASK_TIMEOUT'):controller?.abort(),15*60*1000)
+            const controller=new AbortController()
+            const runSignal=signal?AbortSignal.any([signal,controller.signal]):controller.signal
+            const timer=watchRun(reason=>controller.abort(Error(reason)))
             try{
                 const result=await require("./run-workflow.cjs").runWorkflow(saved,parseTask(saved.step),m,{
-                    root,signal:signal||controller.signal,onProgress,read,write,storeAssets
+                    root,signal:runSignal,read,write,storeAssets,
+                    onProgress:p=>{timer.progress(p);onProgress?.(p)}
                 })
                 const {id:resultId,assetCount,downloadDir,warnings,telegramScanned,rows}=result
                 // Bound the preview independently from the full, local result.
-                return {resultId,assetCount,downloadDir,warnings,telegramScanned,
+                return {resultId,assetCount,downloadDir,warnings,telegramScanned,recovery:result.recovery,
                     telegramStats:result.telegramStats?.slice(0,50),...summary(rows)}
-            }finally{clearTimeout(timeout)}
+            }catch(error){
+                throw controller.signal.reason||error
+            }finally{timer.close()}
         }
         case 'listResults':{
             if(m.taskId!=null&&!idOk(m.taskId))throw Error('INVALID_ID')
@@ -209,7 +221,7 @@ async function dispatch(m,{signal,onProgress,abort}={}){
                     const task=await read(r.taskId,'-task').catch(()=>null)
                     names.set(r.taskId,task?.name||'历史任务')
                 }
-                return {id,taskId:r.taskId,taskName:String(r.taskName||names.get(r.taskId)||'历史任务').slice(0,100),createdAt:r.createdAt,count:r.rows.length}
+                return {id,taskId:r.taskId,taskName:String(r.taskName||names.get(r.taskId)||'历史任务').slice(0,100),createdAt:r.createdAt,count:r.rows.length,...(r.partial?{partial:true}:{})}
             }
             const results=[]
             let total=0
@@ -240,6 +252,7 @@ async function dispatch(m,{signal,onProgress,abort}={}){
                 const raw=await fs.readFile(target).catch(e=>{if(e.code==='ENOENT')throw Error('RESULT_NOT_FOUND');throw e})
                 const revision=crypto.createHash('sha256').update(raw).digest('hex')
                 if(m.revision!==revision)throw Error('RESULT_CHANGED')
+                checkWriter(JSON.parse(raw))
                 // Never delete the task or the shared per-task media directory.
                 await fs.unlink(target)
                 return {resultId:m.id,deleted:true}
@@ -255,6 +268,7 @@ async function dispatch(m,{signal,onProgress,abort}={}){
                 const revision=crypto.createHash('sha256').update(raw).digest('hex')
                 if(m.revision!==revision)throw Error('RESULT_CHANGED')
                 const result=JSON.parse(raw.toString('utf8'))
+                checkWriter(result)
                 if(!Array.isArray(result.rows))throw Error('INVALID_ROWS')
                 if(m.operation==='edit'){
                     if(!Number.isSafeInteger(m.row)||m.row<0||m.row>=result.rows.length||!Number.isSafeInteger(m.field)||m.field<0||m.field>=result.rows[m.row].length||typeof m.value!=='string'||m.value.length>100000)throw Error('INVALID_EDIT')
@@ -363,11 +377,16 @@ async function main(){
     const controller=new AbortController()
     process.stdin.once('end',()=>controller.abort())
     process.stdin.once('close',()=>controller.abort())
+    if (message?.type==='run') {
+        // Only cancellation is accepted as a second frame on this private port.
+        readMessage().then(m=>{if(m?.type==='cancel')controller.abort(Error('TASK_CANCELLED'))}).catch(()=>{})
+        await send({ok:true,type:'progress',progress:{cancellable:true}})
+    }
     try{
-        const result=await dispatch(message,{signal:controller.signal,abort:reason=>controller.abort(reason?new Error(reason):undefined),onProgress:progress=>send({ok:true,type:'progress',progress}).catch(()=>{})})
+        const result=await dispatch(message,{signal:controller.signal,onProgress:progress=>send({ok:true,type:'progress',progress}).catch(()=>{})})
         await send({ok:true,...result})
     }catch(error){
-        if(!controller.signal.aborted||controller.signal.reason?.message==='TASK_TIMEOUT')await send({ok:false,error:String(controller.signal.reason?.message||error.message||error).slice(0,500)}).catch(()=>{})
+        if(!controller.signal.aborted||controller.signal.reason?.message==='TASK_CANCELLED')await send({ok:false,temporary:error.temporary===true,error:String(error.message||error).slice(0,500)}).catch(()=>{})
     }
 }
 if(require.main===module)main().then(()=>process.exit(0),error=>{process.stderr.write(String(error.message||error)+'\n');process.exit(1)})

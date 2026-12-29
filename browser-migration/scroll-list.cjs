@@ -12,7 +12,7 @@ function validateScroll(config) {
 // Re-evaluate the actual row paths after every scroll. Virtual lists can
 // rebind an existing DOM node to an entirely different record.
 async function snapshot(page,list,{keyAttribute,containerXPath}) {
-    const {rows,bottom}=await page.evaluate(({list,keyAttribute,xpath})=>{
+    const {rows,bottom,top}=await page.evaluate(({list,keyAttribute,xpath})=>{
         const dom=YunmiDOM.create()
         const nodes=new Set()
         for (const xpath of list) {
@@ -54,10 +54,10 @@ async function snapshot(page,list,{keyAttribute,containerXPath}) {
         }
         const scroller=xpath?dom.getNodes(xpath)[0]:document.scrollingElement
         const bottom=scroller ? scroller.scrollHeight-scroller.clientHeight : null
-        return {rows:records,bottom}
+        return {rows:records,bottom,top:scroller?.scrollTop}
     },{list,keyAttribute,xpath:containerXPath.trim()})
     const signature=createHash('sha256').update(JSON.stringify(rows)).digest('hex')
-    return {signature,rows,bottom}
+    return {signature,rows,bottom,top}
 }
 
 async function move(page,{containerXPath,distance}) {
@@ -130,11 +130,12 @@ async function settleRows(page,list,config,current,signal,canContinue) {
             return next
         candidate=next
     }
-    if (candidate) throw Error('滚动后列表仍在变化，请延长等待时间')
+    if (candidate) return 'stalled'
     return null
 }
 
-async function* scrollList(adapter,list,config,signal,onPage) {
+async function* scrollList(adapter,list,config,signal,onPage,onStop) {
+    const windows=new Set()
     const page=adapter.page
     const seen=new Map()
     check(signal)
@@ -148,11 +149,17 @@ async function* scrollList(adapter,list,config,signal,onPage) {
             seen.set(key,occurrence)
             added.push(path)
         }
+        // Overlap is expected when stepping through a long, pre-rendered list.
+        // A return to the same rows AND position without new IDs is a cycle.
+        const windowKey=current.top+'|'+current.bottom+'|'+current.signature
+        if (!added.length && windows.has(windowKey)) return onStop('repeatedPage')
+        windows.add(windowKey)
         onPage(round,{scrollRound:round,added:added.length})
         if (added.length) yield added
         if (round>=config.maxPages) return
         if (adapter.page!==page) throw Error('子流程已切换页面，请在滚动前返回列表')
         current=await waitForRows(page,list,config,current,signal)
+        if (current==='stalled') return onStop('stalledList')
     }
 }
 

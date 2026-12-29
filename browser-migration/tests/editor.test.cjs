@@ -98,7 +98,12 @@ test('React workflow editor renders all 11 original property panels and supports
   for(const label of ['打开网页','会话列表','输入文本','点击元素','提取数据','元素列表','条件判断','延时等待','编辑元素','操作页面','结束流程']){
     await p.getByLabel('插入位置').selectOption('root')
     await p.locator('.palette button').filter({hasText:label}).click()
-    await p.locator('.properties .ant-collapse').waitFor()
+    if(label==='打开网页'){
+      const addresses=p.getByLabel('网址列表 · 每行一个')
+      await addresses.fill('https://example.com/a\nhttps://example.com/b')
+      await p.getByRole('button',{name:'添加当前网页'}).click()
+      assert.deepEqual((await addresses.inputValue()).split('\n'),['https://example.com/a','https://example.com/b',tab.url()])
+    }else await p.locator('.properties .ant-collapse').waitFor()
   }
   assert.equal(await p.locator('.canvas .step').count(),12)
   await p.getByLabel('删除当前节点').click()

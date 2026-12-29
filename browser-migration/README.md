@@ -2,23 +2,51 @@
 
 This branch replaces Electron's embedded WebContentsView and IPC bridge with a Chrome extension UI plus a local Native Messaging runner. The original Electron application and its `src/browser.js` task JSON remain unchanged on the main branch. The extension is not an iframe browser: it controls the user's real Chrome tab for element selection/preview and launches a separate, isolated Chrome context for task execution (visible by default; optional headless mode).
 
+## 0.7.0 · 长时间采集与异常恢复
+
+### 常用入口
+
+- **任务** 中新建网页或 Telegram 任务，打开任务管理，导入文件或导出当前流程。**数据** 中查看历史和分析。**工具** 中设置浏览器、管理专用会话、打开独立窗口或检查本地服务。目标网页列表在获得焦点时更新。
+- **运行任务** 在运行中切换为 **停止运行**。纯 Telegram 增量任务用右侧下拉箭头选择 **定时采集**。侧栏也可直接停止任务。需要停止时优先用按钮，关闭窗口可能来不及保存最后几条记录。
+- **打开网页** 节点可每行粘贴一个网址。提取操作建议放在该节点下方的子流程中。单选和批量选择 Telegram 会话共用一个勾选列表，字段和附件选项默认折叠。
+- 更新时请同时更新本地服务和扩展，执行下方 Windows 更新命令后重新加载扩展。已授权账号无需重复登录。
+
+### 哪些情况会继续
+
+| 情况 | 处理方式 |
+|---|---|
+| 正常运行超过 15 分钟 | 有新进度时重新计时。相同进度反复上报不续时。连续 15 分钟无进展或单轮达到 24 小时会停止 |
+| 打开网址、读取 Telegram 历史遇到暂时性错误 | 每次只重试失败的读取，通常等待 1 秒、3 秒，共最多两次。服务端要求更长等待时遵守指示，超过 60 秒则放弃本次重试。限流没有明确等待时间时停止。点击、输入、提交和附件下载不会由此机制重放 |
+| 网址失效 | URL 列表中遇到 404、410 或重试后仍失败时，跳过该网址及其子操作，继续下一个。连续 3 个网址失败会停止。最后一个网页失败且后续操作依赖页面时停止，避免在错误页面上操作 |
+| 翻页停滞或循环 | 列表不更新、返回已访问页面、滚动后反复回到同一列表位置时结束该列表，记录原因。递归产生的同一链接每个打开网页节点每轮处理一次，显式输入的重复网址不被删改 |
+| Telegram 部分会话断线 | 单次历史请求等待 60 秒，附件下载等待 180 秒。暂时失联的会话沿用原进度，其他可用会话继续。连续 3 个会话读取失败会暂缓该节点剩余请求。定时采集整轮临时连接失败时等待下一个已安排的轮次，连续 3 轮失败停止，不额外补跑 |
+| 账号、授权、任务配置或进度写入异常 | 停止并提示检查。账号无权保存的多会话子项仍按原规则跳过 |
+
+每轮最多 10 万次内部执行检查。连续 1 万次检查未增加结果行时也会停止。结果大小、原有翻页和消息数量限制仍有效。没有自动处理登录、验证码、付费墙或授权问题。
+
+### 中途保存
+
+本地服务在已收集行增加时检查保存条件。新增 50 行或达到上次保存行数的四分之一（取较大值），或距离上次保存超过 30 秒后再有新行时，写入同一结果编号的快照。正常完成后由正式结果替换。主动停止或异常退出时尽力保存现有行，最后一行可能不完整。任务浏览器或进程突然退出时，只能保留已写入的部分。
+
+**数据 → 采集数据管理** 中标为“未完成”的结果可以单独查看和导出，合并历史默认跳过。采集过程中请勿修改快照。只有正式结果落盘后才更新 Telegram 增量位置。重新运行网页流程会从头执行，包含点击或提交的任务请先确认这些操作能否重复。异常中断的 Telegram 批次也可能重新读取。
+
 ## 0.6.0 · Telegram 批量与定时采集、网页滚动加载
 
 已有用户请同时更新本地服务代码和扩展。在仓库根目录执行下方“Windows 更新与首次登录”中的更新、安装和构建命令，重新加载扩展。已授权的 Telegram 账号无需重复登录。本版沿用原有扩展权限。
 
 ### 用一个 Telegram 节点采集多个会话
 
-1. 点击 **新建 Telegram 任务 → 刷新会话 → 批量选择会话**，勾选有权保存内容的会话。也可先选一个会话，再勾选其他会话。切换归档或搜索不会清除选择。点“移除”可以取消某个会话。
+1. 点击 **任务 → 新建 Telegram 任务 → 刷新会话**，勾选有权保存内容的会话。也可先选一个会话，再勾选其他会话。切换归档或搜索不会清除选择。点“移除”可以取消某个会话。
 2. 所有已选会话共用该节点的消息类型、日期、关键词、字段、附件及增量设置。需要不同条件时请拆成不同节点。检查条数按每个会话计算，每个节点最多 20 个会话，每次执行合计最多检查 5000 条。多会话结果保留会话 ID。
 3. 点“设为预览”切换对象，再点“预览消息”，仅读取选定会话的样例。预览不会下载附件或更新进度。完整运行前请确认列出的账号、所有会话、每个会话的检查条数和附件范围。
-4. 完整运行依次读取各会话。结果区的“会话明细”显示检查数、匹配数与待回采状态，最多展示 50 项。多会话节点遇到单个不可访问或禁止保存的会话时，跳过该会话，保留其原进度。若整个节点均不可用、遇到限流或连接错误，本轮会中止。结果写入后才保存增量进度。
+4. 完整运行依次读取各会话。结果区的“会话明细”显示检查数、匹配数与待回采状态，最多展示 50 项。多会话节点遇到单个不可访问或禁止保存的会话时，跳过该会话，保留其原进度。若整个节点均不可用，本轮会中止。限流和连接错误的处理方式见 0.7.0。结果写入后才保存增量进度。
 5. 原单会话进度可以沿用。变更会话顺序或预览对象不会串用进度。移除某会话后成功运行会清理对应进度，日后重新添加可能重采。导入、导出任务时移除账号和所有会话绑定，导入后需重新选择。
 
 ### 定时采集
 
-当任务仅包含一个或多个根级 Telegram 消息节点，且全部开启增量采集时，可点击 **定时采集**。间隔为 1 至 1440 分钟，运行次数为 2 至 48 次。确认后立即运行第一轮，之后从上一轮完成时开始计时。每一轮独立保存，包括零条结果的轮次。打开 **采集数据管理 → 合并查看同一任务** 可汇总多轮结果。原有合并上限为 100 批、48 MiB。
+当任务仅包含一个或多个根级 Telegram 消息节点，且全部开启增量采集时，可在 **运行任务** 旁的下拉菜单中点击 **定时采集**。间隔为 1 至 1440 分钟，运行次数为 2 至 48 次。确认后立即运行第一轮，之后从上一轮完成时开始计时。每一轮独立保存，包括零条结果的轮次。打开 **采集数据管理 → 合并查看同一任务** 可汇总多轮结果。原有合并上限为 100 批、48 MiB。
 
-计时由当前编辑器执行，请保持编辑器打开。点击“停止运行”、关闭或刷新编辑器后不再安排下一轮。浏览器休眠可能延后执行，不补跑错过的轮次。每轮启动前本地服务核对任务配置，其他窗口修改流程后会停止。会话不可用、增量进度未写入或运行出错会停止后续轮次。定时参数不写入任务，重开后需重新启动。网页、混合流程和嵌套控制流均不参与定时运行。
+计时由当前编辑器执行，请保持编辑器打开。点击“停止运行”、关闭或刷新编辑器后不再安排下一轮。浏览器休眠可能延后执行，不补跑错过的轮次。每轮启动前本地服务核对任务配置，其他窗口修改流程后会停止。从 0.7.0 起，遇到临时断线和部分会话不可用的处理方式见上表。定时参数不写入任务，重开后需重新启动。网页、混合流程和嵌套控制流均不参与定时运行。
 
 ### 采集滚动加载的网页列表
 
@@ -77,7 +105,7 @@ npm.cmd run telegram:login
 首次安装请先加载本目录下的 extension，再执行下文的 register-native 步骤。Linux 和 macOS 使用 npm，去掉 .cmd。Telegram 依赖为可选项，仅使用网页的用户无须登录 Telegram。若本机无法加载 TDLib，请检查 Node 及平台架构，并确认安装了 tdl 与 prebuilt-tdlib 对应平台的库。
 
 1. 本地终端提示时输入自己的 [Telegram 应用](https://my.telegram.org/apps) api_id、api_hash，按提示完成现有账号登录。输入不回显。不要把这些值、验证码或密码粘贴进任务、日志或聊天。使用的是官方 TDLib 客户端接口，账号会话独立于 Chrome 和其他 Telegram 客户端。
-2. 在编辑器点 **新建 Telegram 任务 → 刷新会话**。选择一个有权保存内容的会话。主列表和归档分别显示最多 100 个候选，也可以输入名称搜索账号已有的会话。一次登录绑定一个账号，多会话采集可勾选“批量选择会话”或在根级添加多个节点。
+2. 在编辑器点 **任务 → 新建 Telegram 任务 → 刷新会话**。选择一个有权保存内容的会话。主列表和归档分别显示最多 100 个候选，也可以输入名称搜索账号已有的会话。一次登录绑定一个账号，多会话采集可直接勾选多个会话或在根级添加多个节点。
 3. 设置检查条数（1 至 1000，筛选前）、关键词、类型、UTC 日期范围和输出字段。结束日期含当天。点击 **预览消息** 查看至多 5 条样例，最多检查 100 条，每个值最多展示 200 个字符。预览不下载附件，不推进增量进度。
 4. 确认范围后 **运行任务**。可选下载允许保存的照片、视频、文件、动画、音频、语音，单个不超过 100 MiB。未知后缀使用 .bin。受保护的会话、禁止保存或带自毁和自动删除标志的消息会跳过。仅在本人有权保存数据且符合 [Telegram API 条款](https://core.telegram.org/api/terms) 的场景使用。请勿将 Telegram 数据用于 AI 训练。此版本用于本地采集，不发送消息、不自动加入群组。
 5. 从 **采集数据管理** 查看结果，可搜索、编辑、导出、分析单次结果或预览支持的本地图片、音频和视频。**合并查看同一任务** 将最多 100 批、合计 48 MiB 的数据按时间汇总，保留原批次编号。合并视图仅供查询和导出，返回单次结果后可编辑。网页和 Telegram 分别写入独立行，不把消息内容自动提交给网页。
@@ -176,4 +204,4 @@ The editor displays its compiled version and extension manifest version separate
 Open 数据分析 from the desktop editor or 分析当前结果 in the data manager. Select up to four local result batches, add field nodes, define directed same-task relations, and optionally assign a common merge group and ordered regex replacements. Equal transformed values in the same group merge across rows and sources. Repeated edges aggregate a count; empty values and self-links are omitted. Results are paged per source, not a global complete graph. Save/load/delete/import/export analysis templates separately from data; legacy GoJS template JSON can be imported and its task/field bindings reassigned to local sources. Regex runs in a bounded worker; max 24 fields, 48 rules, 400 graph nodes, 800 graph links, 100 rows per source per page. Long values above 4096 characters are skipped and counted; displayed labels are clipped to 120 characters. No cloud API connection, global graph indexing or webpage publishing in this stage.
 
 ## Dedicated persistent browser sessions (0.3.22)
-In the full editor click 专用会话 (or 使用专用浏览器会话 inside a Cookie node), create a named local profile, select it and enter a login URL. Click 打开专用浏览器登录 and log in normally in the separate visible Chrome window; close all its windows normally when finished. Select that profile again if necessary and click 应用到当前任务, then save/run. The task launches the same dedicated user-data directory, without copying cookies from the regular browser. Existing visual selection and preview still target the regular Chrome tab; this release does not install the editor extension into the dedicated profile. Profile references are local UUIDs and imported task files discard the reference until explicitly rebound. Cookie groups with values and Clear are rejected in persistent mode; an unconfigured Cookie container runs its children once. Ordinary isolated mode remains unchanged. Profiles live under ~/.yunmi-native/profiles/<uuid>/browser, never in the daily Chrome profile. Keep the directory private; deleting a task does not delete the profile. A lock prevents concurrent logins/runs using the same profile. After abnormal termination, if no corresponding browser/native host is running, the user may remove only the in-use.lock in the affected profile directory; do not remove it while in use. Login windows time out after 30 minutes. Persistent site storage and unexpired persistent cookies survive a normal close, but temporary session cookies and server-side expiry are not guaranteed. This mode does not bypass login, site access controls or DRM.
+In the full editor click 工具 → 专用会话 (or 使用专用浏览器会话 inside a Cookie node), create a named local profile, select it and enter a login URL. Click 打开专用浏览器登录 and log in normally in the separate visible Chrome window; close all its windows normally when finished. Select that profile again if necessary and click 应用到当前任务, then save/run. The task launches the same dedicated user-data directory, without copying cookies from the regular browser. Existing visual selection and preview still target the regular Chrome tab; this release does not install the editor extension into the dedicated profile. Profile references are local UUIDs and imported task files discard the reference until explicitly rebound. Cookie groups with values and Clear are rejected in persistent mode; an unconfigured Cookie container runs its children once. Ordinary isolated mode remains unchanged. Profiles live under ~/.yunmi-native/profiles/<uuid>/browser, never in the daily Chrome profile. Keep the directory private; deleting a task does not delete the profile. A lock prevents concurrent logins/runs using the same profile. After abnormal termination, if no corresponding browser/native host is running, the user may remove only the in-use.lock in the affected profile directory; do not remove it while in use. Login windows time out after 30 minutes. Persistent site storage and unexpired persistent cookies survive a normal close, but temporary session cookies and server-side expiry are not guaranteed. This mode does not bypass login, site access controls or DRM.

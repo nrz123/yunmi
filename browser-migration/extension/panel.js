@@ -1,13 +1,19 @@
 let tabId, pageUrl, documentId, selection, savedId, latestResultId, busy=false, selecting=false
 const boundTab=Number(new URLSearchParams(location.search).get('tab'))||null
-let targetTab
+let targetTab,runController
 const picker=YunmiPickerSession.createSession({onLost:()=>{selecting=false;status.textContent='网页选择连接已结束，请重新点击开始选择';updateSimilar()}})
 window.addEventListener('pagehide',()=>picker.stop())
 const output=document.querySelector('#output')
 const status=document.querySelector('#status')
 const tasks=document.querySelector('#tasks')
 const similar=document.querySelector('#similar')
-const updateSimilar=()=>{similar.disabled=busy||!selecting||!selection?.similarityCount;similar.textContent=selection?.similarityCount?'一键选中相似元素（'+selection.similarityCount+'）':'一键选中相似元素'}
+const runButton=document.querySelector('#run')
+function updateSimilar(){
+    document.querySelector('#start').hidden=selecting
+    document.querySelector('#stop').hidden=!selecting
+    similar.hidden=!selecting||!selection?.similarityCount
+    similar.textContent='一键选中相似元素（'+selection?.similarityCount+'）'
+}
 const show=x=>{output.value=JSON.stringify(x,null,2)}
 async function target(){
     return boundTab?chrome.tabs.get(boundTab):(await chrome.tabs.query({active:true,lastFocusedWindow:true}))[0]
@@ -60,10 +66,10 @@ async function command(type) {
 const native=(message,options)=>YunmiNative.request(message,options)
 async function action(fn){
     if(busy)return
-    busy=true
+    busy=true;tasks.disabled=true
     for(const button of document.querySelectorAll('button'))button.disabled=true
     try{await fn()}catch(e){status.textContent=e.message}
-    finally{busy=false;for(const button of document.querySelectorAll('button'))button.disabled=false;updateSimilar()}
+    finally{busy=false;tasks.disabled=false;for(const button of document.querySelectorAll('button'))button.disabled=false;updateSimilar()}
 }
 function draft(){return YunmiTasks.makeTask(pageUrl,selection,document.querySelector('#name').value)}
 async function list(){
@@ -76,7 +82,7 @@ document.querySelector('#start').onclick=()=>command('YUNMI_START')
 document.querySelector('#stop').onclick=()=>command('YUNMI_STOP')
 document.querySelector('#clear').onclick=()=>command('YUNMI_CLEAR')
 similar.onclick=()=>command('YUNMI_SELECT_SIMILAR')
-document.querySelector('#preview').onclick=()=>action(async()=>{show(draft());status.textContent='任务预览'})
+document.querySelector('#preview').onclick=()=>action(async()=>{show(draft());output.closest('details').open=true;status.textContent='任务预览'})
 document.querySelector('#ping').onclick=()=>action(async()=>{const r=await native({type:'ping'});status.textContent='已连接 '+r.version;await list()})
 document.querySelector('#save').onclick=()=>action(async()=>{
     draft()
@@ -84,13 +90,32 @@ document.querySelector('#save').onclick=()=>action(async()=>{
     savedId=r.id;show(r.task);status.textContent='任务已保存';await list()
 })
 tasks.onchange=()=>{savedId=tasks.value||null;if(savedId)action(async()=>{const r=await native({type:'load',id:savedId});show(r.task);status.textContent='任务已加载'})}
-document.querySelector('#run').onclick=()=>action(async()=>{
+runButton.onclick=()=>runController?runController.abort():action(async()=>{
     if(!savedId)throw new Error('请先保存或选择任务')
     if(!confirm('确认运行已保存任务？仅用于有权采集的网页。'))return
-    status.textContent='正在独立 Chrome 中运行...'
-    const r=await native({type:'run',id:savedId},{onProgress:p=>{
-        status.textContent='采集中：'+(p?.nodeName||'执行任务')+'（步骤 '+(p?.completed??0)+'）'
-    }});latestResultId=r.resultId;show(r);status.textContent='采集完成：'+r.count+' 条，本地结果编号 '+r.resultId
+    status.textContent='正在运行…'
+    runController=new AbortController()
+    runButton.disabled=false
+    runButton.textContent='停止运行'
+    runButton.classList.add('running')
+    try {
+        const r=await native({type:'run',id:savedId},{signal:runController.signal,onProgress:p=>{
+            if(p.retry)status.textContent=p.seconds+' 秒后重试（'+p.retry+'/2）'
+            else if(p.savedRows)status.textContent='已暂存 '+p.savedRows+' 条'
+            else if(p.completed)status.textContent='采集中 · 第 '+p.completed+' 步'
+        }})
+        latestResultId=r.resultId
+        show(r)
+        const issues=Object.values(r.recovery||{}).reduce((a,b)=>a+b,0)
+        status.textContent='采集完成：'+r.count+' 条'+(issues?' · 异常处理 '+issues+' 次，详情见结果':'')
+    } catch(error) {
+        if(!runController.signal.aborted)throw error
+        status.textContent='已停止运行，可在数据管理中查看已保存的记录'
+    } finally {
+        runController=null
+        runButton.textContent='运行任务'
+        runButton.classList.remove('running')
+    }
 })
 document.querySelector('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(output.value);status.textContent='已复制'}catch(e){status.textContent=e.message}}
 chrome.runtime.onMessage.addListener((message,sender)=>{

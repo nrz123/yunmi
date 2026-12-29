@@ -21,26 +21,16 @@ export default function ChatPicker({step,list,change,busy}) {
     return <>
         {mismatch && <p role="alert">本地账号已切换。如需改绑，请先移除之前选择的所有会话。</p>}
         {list && !mismatch && <>
-            <label>账号 {list.accountId}
-                <select aria-label="选择 Telegram 会话" disabled={busy||chosen.length>1}
-                    value={step.chatId} onChange={e=>{
-                        const chat=list.chats.find(c=>c.id===e.target.value)
-                        if (chat) select([bind(chat)])
-                    }}>
-                    <option value="">{list.chats.length?'请选择会话':'没有匹配的可用会话'}</option>
-                    {step.chatId&&!list.chats.some(c=>c.id===step.chatId)&&<option value={step.chatId}>{step.title}</option>}
-                    {list.chats.map(c=><option key={c.id} value={c.id}>{c.kind} · {c.title} ({c.id})</option>)}
-                </select>
-            </label>
-            <details className="chat-picker">
-                <summary>批量选择会话 · 已选 {chosen.length} / {maxChats}</summary>
-                <small>勾选结果跨搜索保留。所有会话共用下方条件，各自记录进度。</small>
+            <section className="chat-picker" aria-label="选择 Telegram 会话">
+                <strong>账号 {list.accountId} · 已选 {chosen.length} / {maxChats}</strong>
+                <small> 支持多选，切换搜索保留选择</small>
+                {!list.chats.length&&<p>没有匹配的可用会话</p>}
                 <div>{list.chats.map(c=><Checkbox key={c.id} checked={ids.has(c.id)}
                     disabled={busy||(!ids.has(c.id)&&chosen.length>=maxChats)}
                     onChange={e=>e.target.checked?select([...chosen,bind(c)]):remove(c.id)}>
                     {c.kind} · {c.title} ({c.id})
                 </Checkbox>)}</div>
-            </details>
+            </section>
         </>}
         {chosen.length>0 && <div className="chat-chosen">
             <strong>已绑定 {chosen.length} 个会话</strong>

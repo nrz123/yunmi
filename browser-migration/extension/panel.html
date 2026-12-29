@@ -1,1 +1,29 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>云觅采集助手</title><link rel="stylesheet" href="panel.css"><main><h2>云觅采集助手</h2><button id="editor">侧栏流程编辑器</button><button id="editorWindow">独立编辑窗口</button><p>仅采集有权限的网页。刷新后重新启用选择。</p><button id="start">开始选择</button><button id="stop">停止选择</button><button id="clear">清除</button><button id="similar" disabled>一键选中相似元素</button><p><label>任务名 <input id="name" value="网页采集"></label></p><button id="preview">生成任务</button><button id="ping">连接本地服务</button><button id="save">保存任务</button><p><label>已保存任务 <select id="tasks"><option value="">选择任务</option></select></label></p><button id="run">运行任务</button><button id="data">采集数据管理</button><p id="status" role="status"></p><textarea id="output" readonly aria-label="任务及结果 JSON"></textarea><button id="copy">复制 JSON</button></main><script src="task-builder.js"></script><script src="native-client.js"></script><script src="picker-session.js"></script><script src="panel.js"></script></html>
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>云觅采集助手</title>
+<link rel="stylesheet" href="panel.css">
+<main>
+  <header><h2>云觅</h2><button id="editor">流程编辑器</button><button id="editorWindow" title="在独立窗口打开编辑器" aria-label="独立编辑窗口">↗</button></header>
+  <section>
+    <h3>网页选取</h3>
+    <button id="start">开始选择</button><button id="stop" hidden>停止选择</button>
+    <button id="clear">清除</button><button id="similar" hidden>一键选中相似元素</button>
+    <p><label>任务名 <input id="name" value="网页采集"></label></p>
+    <button id="preview">预览任务</button><button id="save">保存任务</button>
+  </section>
+  <section>
+    <h3>本地任务</h3>
+    <div class="row"><select id="tasks" aria-label="已保存任务"><option value="">选择任务</option></select><button id="ping">连接并刷新</button></div>
+    <button id="run">运行任务</button><button id="data">查看数据</button>
+  </section>
+  <p id="status" role="status"></p>
+  <details><summary>任务与结果 JSON</summary>
+    <textarea id="output" readonly aria-label="任务及结果 JSON"></textarea><button id="copy">复制 JSON</button>
+  </details>
+</main>
+<script src="task-builder.js"></script>
+<script src="native-client.js"></script>
+<script src="picker-session.js"></script>
+<script src="panel.js"></script>
+</html>

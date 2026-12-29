@@ -37,7 +37,8 @@ test('canvas clicks execute selected node immediately, repeated clicks, nested s
    {key:'wait',nodeName:'WaitAction',LoopTime:5,WaitSeconds:0,steps:[{key:'notrun',nodeName:'ClickAction',XPath:'//button[@id="hit"]'}]},
    {key:'missing',nodeName:'LoopAction',List:[{value:'//section[@id="absent"]'}],steps:[{key:'badchild',nodeName:'ClickAction',XPath:'//button[@id="hit"]'}]}
   ]
-  await p.getByRole('button',{name:'导入任务文件',exact:true}).click()
+  await p.getByRole('button',{name:'任务',exact:true}).click()
+  await p.getByRole('menuitem',{name:'导入任务文件',exact:true}).click()
   await p.getByLabel('选择任务 JSON 文件').setInputFiles({name:'fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({name:'预览测试',step:{steps}}))})
   await p.getByRole('button',{name:'确认导入任务',exact:true}).click()
   await p.waitForFunction(()=>document.querySelector('[role=status]')?.textContent==='任务导入成功')

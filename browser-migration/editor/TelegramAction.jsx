@@ -55,10 +55,11 @@ export default function TelegramAction({s,redraw,busy,go,sample}) {
         {s.incremental && <Checkbox checked={!!s.backfill} disabled={busy}
             onChange={e=>change({backfill:e.target.checked})}>分批回采历史，再追踪新增</Checkbox>}
         {s.backfill && <small>每次运行向前回采一批，直到起始日期或可读历史末尾。切换回采模式会重建进度，可能与旧批次重复。</small>}
-        <fieldset><legend>提取字段</legend>
+        <details className="telegram-fields"><summary>提取字段与附件 · 已选 {s.fields.length} 项{s.media?' · 下载附件':''}</summary>
+        <fieldset>
             {Object.entries(fields).map(([key,label])=><Checkbox key={key} disabled={busy || (key==='chatId' && !!s.extraChats?.length)} checked={s.fields.includes(key)}
                 onChange={e=>toggle(key,e.target.checked)}>{key==='path'?'下载附件（单个 ≤ 100 MiB）':label}</Checkbox>)}
-        </fieldset>
+        </fieldset></details>
         {sample && <section className="telegram-sample">
             <strong>预览 {sample.count} 条，已检查 {sample.scanned} 条。预览不下载附件，不更新进度。</strong>
             {sample.preview.map((row,i)=><dl key={i}>{row.map((f,j)=><div key={j}><dt>{f.name}</dt><dd>{f.value}</dd></div>)}</dl>)}

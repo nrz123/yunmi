@@ -1,3 +1,4 @@
+const {retryAfter}=require('./recovery.cjs')
 const {chromium} = require('playwright')
 const path = require('node:path')
 const {normalizeCaptureOrigin,installMseCapture,collectMse}=require('./mse-capture.cjs')
@@ -62,10 +63,16 @@ class ChromeAdapter {
         const ms=Math.min(10000,timeout*1000)
         await this.page.waitForLoadState('networkidle',{timeout:ms}).catch(e=>{if(e.name!=='TimeoutError'&&!/closed|navigat/i.test(e.message))throw e})
     }
-    async open(value,{waitSeconds=3}={}){
+    async open(value,{waitSeconds=3,checkStatus=false}={}){
         const url=normalizeUrl(value)
         const page=this.page
-        try{await page.goto(url,{waitUntil:'domcontentloaded',timeout:60000})}
+        try {
+            const response=await page.goto(url,{waitUntil:'domcontentloaded',timeout:60000})
+            if(checkStatus && response?.status()>=400){
+                const code=response.status()
+                throw Object.assign(Error('网页返回 HTTP '+code),{code,retryAfter:retryAfter(response.headers()['retry-after'])})
+            }
+        }
         catch(e){
             if(page.isClosed()||!page.url()||page.url()==='about:blank')throw e
             if(!/ERR_ABORTED|Navigation interrupted|frame was detached/i.test(e.message))throw e

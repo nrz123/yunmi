@@ -1,7 +1,7 @@
 const os = require('node:os')
 const path = require('node:path')
-const {randomUUID} = require('node:crypto')
-const {run} = require('../run-task.cjs')
+const {runResults}=require('./run-results.cjs')
+const {Workflow}=require('../run-task.cjs')
 const profiles = require('./profiles.cjs')
 const {sources,permissions,validate} = require('../telegram/schema.cjs')
 const {collectBatch} = require('../telegram/batch.cjs')
@@ -23,13 +23,14 @@ async function runWorkflow(saved, task, confirmation, context) {
     return openTelegram(root, session => {
         if (telegram.some(s => s.accountId !== session.accountId)) throw Error('Telegram 账号已更换，请重新选择会话')
         return execute(saved,task,web,session,context)
-    }, {signal})
+    }, {signal,flushOnCancel:true})
 }
 
 async function execute(saved,task,web,session,{root,read,write,storeAssets,signal,onProgress}) {
     const check = () => { if (signal.aborted) throw Error('TASK_CANCELLED') }
     const downloadDir = path.join(os.homedir(),'Downloads','Yunmi',saved.id)
     const assetPrefix = path.relative(os.homedir(),downloadDir).split(path.sep).join('/')
+    const results=runResults(saved,downloadDir,{write,storeAssets,onProgress})
     const warnings = web && task.userAgent ? ['CUSTOM_USER_AGENT_IGNORED'] : []
     let lease, adapter, scanned = 0, changed = false
     const cursors = new Map(session ? await read(saved.id,'-telegram').catch(e => {
@@ -38,9 +39,11 @@ async function execute(saved,task,web,session,{root,read,write,storeAssets,signa
     }) : [])
     const stats = new Map()
     const closeOnAbort = () => adapter?.close().catch(()=>{})
-    const telegram = async step => {
+    const telegram = async (step,onChat) => {
         const batch = await collectBatch(session, step, {
             signal, downloadDir, assetPrefix, cursor:cursors.get(step.key),
+            onRetry:detail=>results.report({issue:'retryTelegram',...detail}),
+            onChat,
             progress: p => onProgress?.({nodeName:step.nodeName,key:step.key,...p})
         })
         scanned += batch.scanned
@@ -54,14 +57,13 @@ async function execute(saved,task,web,session,{root,read,write,storeAssets,signa
             cursors.set(step.key,batch.cursor)
             changed = true
         }
-        return batch.rows
     }
     try {
         check()
         if (web) {
             if (task.profileId) lease = await profiles.acquireProfile(root,task.profileId)
             const {ChromeAdapter} = require('../chrome-adapter.cjs')
-            adapter = new ChromeAdapter()
+            adapter=new ChromeAdapter()
             await adapter.start({headless:Boolean(task.headless)||process.env.CI==='true',
                 channel:process.env.YUNMI_NATIVE_CHANNEL??'chrome', proxy:task.proxy,
                 mseOrigin:task.mseOrigin, profileDir:lease?.profileDir})
@@ -70,22 +72,27 @@ async function execute(saved,task,web,session,{root,read,write,storeAssets,signa
             signal.addEventListener('abort',closeOnAbort,{once:true})
         }
         check()
-        const rows = await run(task.steps,adapter,'',[],{
-            signal, maxIterations:10000, onProgress,
-            persistentSession:Boolean(lease), telegram:session ? telegram : undefined
+        const engine=new Workflow(adapter,{
+            signal,onProgress,onRecovery:results.report,checkpoint:results.checkpoint,
+            persistentSession:Boolean(lease),telegram:session ? telegram : undefined
         })
-        check()
-        const assetCount = await storeAssets(rows,saved.id)
-        if (Buffer.byteLength(JSON.stringify(rows)) > 20*1024*1024) throw Error('RESULT_TOO_LARGE')
+        let rows
+        try {
+            rows=await engine.execute(task.steps)
+            check()
+        } catch (error) {
+            // A partial snapshot is never allowed to advance Telegram cursors.
+            engine.flush()
+            await results.interrupt(engine.rows)
+            throw error
+        }
         const telegramStats=[...stats.values()]
         if (telegramStats.some(item=>item.status==='pending')) warnings.push('TELEGRAM_PENDING')
         if (telegramStats.some(item=>item.status==='history')) warnings.push('TELEGRAM_HISTORY_PENDING')
         if (telegramStats.some(item=>item.status==='unavailable')) warnings.push('TELEGRAM_UNAVAILABLE')
-        const result = {id:randomUUID(),taskId:saved.id,taskName:saved.name,
-            createdAt:new Date().toISOString(),rows,assetCount,downloadDir,warnings}
-        if (session) result.telegramScanned=scanned
+        if (telegramStats.some(item=>item.status==='deferred')) warnings.push('TELEGRAM_DEFERRED')
         check()
-        await write(result.id,'-result',result)
+        const result=await results.save(rows,session?{warnings,telegramScanned:scanned}:{warnings})
         // A crash can cause a replay, never a checkpoint ahead of the stored result.
         if (changed) {
             const active = new Set(sources(task.steps).telegram.map(step => step.key))

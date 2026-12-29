@@ -30,6 +30,7 @@ async function saveFile(session, file, name, {downloadDir,assetPrefix,signal}) {
         return {asset:true,mediaMethod:'telegram',mediaBytes:data.length,value:assetPrefix+'/'+filename}
     } catch (e) {
         if (signal?.aborted) throw Error('TASK_CANCELLED')
+        if ([401,429].includes(e.code)) throw e
         return failure('附件保存失败，请检查网络、权限和磁盘空间')
     }
 }

@@ -132,6 +132,10 @@ async function collect(session, step, options={}) {
         const {messages} = await session.invoke({_: 'getChatHistory', chat_id, from_message_id:before || anchor,
             offset:0, limit:Math.min(100,limit-scanned+2), only_local:false})
         check()
+        // One inclusive boundary is valid at the end. A replay of an earlier
+        // page must never be interpreted as reaching the end of a pending gap.
+        if (before && messages.some(m=>m.id>before))
+            throw Object.assign(Error('Telegram 返回了重复的历史页，保留原进度'),{temporary:true})
         const start = before
         for (const m of messages) {
             if (m.chat_id !== chat_id || !Number.isSafeInteger(m.id) || m.id <= 0) throw Error('Telegram 消息标识无效')
@@ -146,6 +150,7 @@ async function collect(session, step, options={}) {
             check()
             const row = await project(session,step,chat,m,options)
             if (row) rows.push(row)
+            if (step.media && row) options.progress?.({scanned,matched:rows.length})
             if (options.preview && rows.length >= 5) break scan
         }
         options.progress?.({scanned,matched:rows.length})

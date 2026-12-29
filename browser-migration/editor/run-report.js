@@ -1,7 +1,17 @@
 import React from 'react'
 import {labels} from './model.js'
 
+const events={
+    retryWeb:'网页重试',retryTelegram:'Telegram 重试',skipUrl:'跳过失效网址',
+    repeatedPage:'遇到重复页面，结束列表',stalledList:'列表未更新，结束翻页',repeatLink:'跳过重复递归链接'
+}
+export function scheduleNote({missed,partial}) {
+    return (missed?' · 连接失败 '+missed+' 轮':'')+(partial?' · 部分会话跳过 '+partial+' 轮':'')
+}
 export function progressText(p) {
+    if (p.savedRows) return '已暂存 '+p.savedRows+' 条，继续采集'
+    if (p.retry) return events[p.issue]+' · '+p.seconds+' 秒后进行第 '+p.retry+' / 2 次重试'
+    if (p.issue) return events[p.issue]||p.issue
     if (p.scrollRound) return '滚动采集第 '+p.scrollRound+' 批，本批新增 '+p.added+' 行'
     if (p.page) return '正在采集列表第 '+p.page+' 页'
     if (p.scanned!=null) {
@@ -16,18 +26,20 @@ const warnings={
     TELEGRAM_HISTORY_PENDING:'还有更早的历史消息，请继续运行',
     TELEGRAM_PENDING:'尚有增量待检查，请继续运行',
     TELEGRAM_CURSOR_NOT_SAVED:'增量进度未保存，下次可能重复',
+    TELEGRAM_DEFERRED:'部分会话暂时无法读取，已保留原进度',
     TELEGRAM_UNAVAILABLE:'部分会话不可访问，已跳过并保留原进度'
 }
 export function completionText(r) {
     const details=['已完成 '+r.count+' 条记录','媒体文件 '+(r.assetCount||0)+' 个']
     if (r.telegramScanned!=null) details.push('Telegram 已检查 '+r.telegramScanned+' 条')
+    for(const [key,n] of Object.entries(r.recovery||{})) if(events[key]) details.push(events[key]+' '+n+' 次')
     for (const code of r.warnings||[]) if (warnings[code]) details.push(warnings[code])
     return details.join('；')
 }
 
 export function ChatReport({stats}) {
     if (!stats?.length) return null
-    const labels={history:'历史回采中',pending:'还有新增',unavailable:'无权访问或保存，已跳过',done:'完成'}
+    const labels={deferred:'网络异常，保留原进度',history:'历史回采中',pending:'还有新增',unavailable:'无权访问或保存，已跳过',done:'完成'}
     return <details open={stats.length>1}>
         <summary>会话明细{stats.length===50?'（最多显示 50 项）':''}</summary>
         <ul className="telegram-report">{stats.map((s,i)=><li key={i}>

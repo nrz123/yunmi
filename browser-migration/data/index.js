@@ -40,7 +40,7 @@ async function history(){
  state.historyTotal=r.total
  const select=$('history');select.replaceChildren(new Option('选择历史采集结果',''))
  for(const item of r.results){
-  const label=item.error?'无法读取 · '+item.id: item.taskName+' · '+item.count+' 条 · '+new Date(item.createdAt).toLocaleString()
+  const label=item.error?'无法读取 · '+item.id: item.taskName+(item.partial?' · 未完成':'')+' · '+item.count+' 条 · '+new Date(item.createdAt).toLocaleString()
   const option=new Option(label,item.id);option.disabled=!!item.error;select.add(option)
  }
  if(state.result&&Array.from(select.options).some(o=>o.value===state.result.id))select.value=state.result.id
@@ -61,13 +61,13 @@ async function load(id){
  state.revision=Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('')
  display(r)
  if(Array.from($('history').options).some(o=>o.value===id))$('history').value=id
- status('已读取 '+r.rows.length+' 条完整数据')
+ status(r.partial?'未完成的采集快照，重跑可能产生重复记录':'已读取 '+r.rows.length+' 条完整数据')
 }
 function display(r){
  state.allRows=null;state.result=r;state.hasMedia=r.rows.some(row=>row.some(f=>f.asset));state.cols=columns(r.rows);state.selected.clear();state.page=0
  $('search').value='';$('field').replaceChildren(new Option('所有字段',''))
  for(const c of state.cols)$('field').add(new Option(c.label,c.id))
- $('resultInfo').textContent=(r.taskName||'采集结果')+' · '+r.rows.length+' 条 · '+
+ $('resultInfo').textContent=(r.taskName||'采集结果')+(r.partial?' · 未完成':'')+' · '+r.rows.length+' 条 · '+
   (r.batches ? r.batches.length+' 个批次（只读）' : new Date(r.createdAt).toLocaleString()+' · '+r.id)
  $('media').textContent=r.downloadDir?'媒体目录：'+r.downloadDir:''
  render()

@@ -1,18 +1,25 @@
 // Interpreter for the original Yunmi task JSON. No Electron APIs are used.
 const fs=require('node:fs')
 const {createHash}=require('node:crypto')
+const {retryRead,temporary}=require('./recovery.cjs')
 const {pages}=require('./pagination.cjs')
 const {ChromeAdapter}=require('./chrome-adapter.cjs')
 class Workflow {
     constructor(adapter,options={}){
         this.adapter=adapter;this.options=options;this.rows=[];this.buffer=[]
         this.nodes=new Map();this.queues=new Map();this.signal=options.signal
-        this.seenRows=new Map()
-        this.maxIterations=options.maxIterations??10000;this.iterations=0
+        this.seenRows=new Map();this.queued=new Map()
+        this.maxIterations=options.maxIterations??100000
+        this.iterations=0;this.lastOutput=0;this.rowCount=0
     }
     check(){
         if(this.signal?.aborted)throw new Error('TASK_CANCELLED')
-        if(++this.iterations>this.maxIterations)throw new Error('ITERATION_LIMIT')
+        if (this.rows.length!==this.rowCount) {
+            this.rowCount=this.rows.length
+            this.lastOutput=this.iterations
+        }
+        if (++this.iterations>this.maxIterations || this.iterations-this.lastOutput>10000)
+            throw new Error('ITERATION_LIMIT')
     }
     index(steps){
         for(const step of steps||[]){
@@ -24,6 +31,24 @@ class Workflow {
         }
     }
     progress(step){this.options.onProgress?.({key:step.key||'',nodeName:step.nodeName||'Unknown',completed:this.iterations})}
+    report(issue,detail={}) {
+        this.options.onRecovery?.({issue,...detail})
+    }
+    enqueue(key,value,depth) {
+        const target=this.nodes.get(key)
+        if (!target || !['NavigateAction','EnterTextAction'].includes(target.nodeName)) throw Error('INVALID_RECURSION_TARGET')
+        if (!(depth<Number(target.MaxRec||0))) return
+        if (target.nodeName==='NavigateAction') {
+            if (!value.trim()) return
+            if (!this.queued.has(key)) this.queued.set(key,new Set())
+            const seen=this.queued.get(key)
+            if (seen.has(value)) return this.report('repeatLink')
+            seen.add(value)
+        }
+        const queue=this.queues.get(key)
+        if (queue.length>=Math.min(10000,this.maxIterations)) throw Error('ITERATION_LIMIT')
+        queue.push({value,recursion:depth+1})
+    }
     flush(){
         if(this.buffer.length){this.rows.push(this.buffer.map(field=>({...field})));this.buffer=[]}
     }
@@ -42,6 +67,7 @@ class Workflow {
     }
     async execute(steps,scope=''){
         this.index(steps)
+        this.finalStep=steps.at(-1)
         const result=await this.sequence(steps,{scope,depth:0,judge:false})
         if(result==='Break'||result==='Continue'||result==='End'){}
         else if(result)throw new Error('INVALID_CONTROL_FLOW')
@@ -51,19 +77,22 @@ class Workflow {
     async sequence(steps,state){
         for(const step of steps||[]){
             this.check();this.progress(step)
+            const before=this.rows.length
             const result=await this.action(step,state)
+            if (this.rows.length>before && this.options.checkpoint) await this.options.checkpoint(this.rows)
             if(result)return result
         }
     }
     async nested(step,state){return this.sequence(step.steps,{...state})}
     async each(step,state,handler){
-        const queue=this.queues.get(step.key)||[],list=step.List||[]
+        const queue=this.queues.get(step.key)||[]
+        const list=(step.List||[]).filter(item=>!item?.RecInvalids?.includes(state.depth) &&
+            (step.nodeName!=='NavigateAction'||String(item?.value??'').trim()))
         let i=0
         while(i<list.length||queue.length){
             this.check()
             const item=i<list.length?list[i++]:queue.shift()
-            if(item?.RecInvalids?.includes(state.depth))continue
-            const control=await handler(item)
+            const control=await handler(item,i<list.length||queue.length>0)
             if(control==='End')return 'End'
             if(control==='Break')return 'Break'
         }
@@ -86,21 +115,45 @@ class Workflow {
             case 'TelegramAction': {
                 if (!this.options.telegram) throw Error('请通过云觅完整编辑器确认 Telegram 会话后运行')
                 this.flush()
-                const rows = await this.options.telegram(step)
-                for (const row of rows) {
-                    this.check()
-                    this.rows.push(row)
+                const append=async rows=>{
+                    for (const row of rows) {
+                        this.check()
+                        this.rows.push(row)
+                    }
+                    await this.options.checkpoint?.(this.rows)
                 }
+                const rows=await this.options.telegram(step,append)
+                if (rows) await append(rows)
                 break
             }
-            case 'NavigateAction':
-                return this.each(step,state,async item=>{
+            case 'NavigateAction': {
+                let failures=0,index=0,opened=false
+                // Separate cookie/profile passes may legitimately revisit the same link.
+                this.queued.delete(step.key)
+                return this.each(step,state,async (item,more)=>{
+                    index++
                     const navigate=async()=>{
-                        await a.open(item.value,{waitSeconds:step.WaitSeconds??3})
+                        try {
+                            await retryRead(()=>a.open(item.value,{waitSeconds:step.WaitSeconds??3,checkStatus:true}),{
+                                signal:this.signal,wait:this.options.wait,
+                                onRetry:detail=>this.report('retryWeb',{index,...detail})
+                            })
+                        } catch (error) {
+                            // Do not run child actions on a failed page, or fall through
+                            // to a sibling action on an unknown tab after the last URL.
+                            if (!temporary(error) && ![404,410].includes(error.code)) throw error
+                            if (!more && !step.NewPage && !(opened && step===this.finalStep)) throw error
+                            if (++failures>=3) throw Error('连续 3 个网址无法读取，已停止本轮')
+                            this.report('skipUrl',{index})
+                            return
+                        }
+                        failures=0
+                        opened=true
                         return this.nested(step,{...state,scope:'',depth:item.recursion||0})
                     }
                     return step.NewPage?a.withNewPage(navigate):navigate()
                 })
+            }
             case 'CookieAction':
                 if(this.options.persistentSession&&!step.List?.length){
                     if(step.Clear)throw Error('专用会话不允许清空 Cookie')
@@ -120,7 +173,7 @@ class Workflow {
                 const list=(step.List||[]).filter(item=>!item.RecInvalids?.includes(state.depth)).map(item=>state.scope+(item.value||''))
                 if (step.pagination && state.scope) throw Error('自动翻页仅支持最外层元素列表')
                 const report=(page,meta)=>this.options.onProgress?.({key:step.key,nodeName:step.nodeName,page,completed:this.iterations,...meta})
-                for await (const targets of pages(a,list,step.pagination,this.signal,report)) {
+                for await (const targets of pages(a,list,step.pagination,this.signal,report,issue=>this.report(issue))) {
                     for (const target of targets) {
                         this.check()
                         const result=await this.nested(step,{...state,scope:target})
@@ -132,7 +185,7 @@ class Workflow {
             }
             case 'WaitAction':{
                 const count=Number(step.LoopTime??1)
-                if(!Number.isInteger(count)||count<1||count>this.maxIterations)throw new Error('INVALID_LOOP_COUNT')
+                if(!Number.isInteger(count)||count<1||count>Math.min(this.maxIterations,10000))throw new Error('INVALID_LOOP_COUNT')
                 for(let i=0;i<count;i++){
                     this.check()
                     const result=await this.nested(step,state)
@@ -183,10 +236,7 @@ class Workflow {
                     for(const reg of field.asset?[]:field.regs||[]){try{value=value.replace(new RegExp(reg.source||'','img'),reg.target||'')}catch{}}
                     field.value=value
                     if(field.out&&field.status!=='media_error'&&!field.asset&&(!field.status||field.status==='ok')){
-                        const target=this.nodes.get(field.out)
-                        if(!target||!['NavigateAction','EnterTextAction'].includes(target.nodeName))throw new Error('INVALID_RECURSION_TARGET')
-                        const max=Number(target.MaxRec||0)
-                        if(state.depth<max)this.queues.get(field.out).push({value,recursion:state.depth+1})
+                        this.enqueue(field.out,value,state.depth)
                     }
                 }
                 if(!records.length)break
@@ -212,7 +262,7 @@ class Workflow {
 }
 async function run(steps,adapter,scope='',rows=[],options={}){
     const engine=new Workflow(adapter,options)
-    rows.push(...await engine.execute(steps,scope))
+    for (const row of await engine.execute(steps,scope)) rows.push(row)
     return rows
 }
 async function main(){
