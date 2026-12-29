@@ -1,9 +1,12 @@
 // Optional pagination for an existing top-level element list. A new URL
 // alone does not prove a delayed list has changed, so compare the rows too.
 const {createHash}=require('node:crypto')
+const {validateScroll,scrollList}=require('./scroll-list.cjs')
 
 function validatePagination(config) {
-    if (!config || typeof config.xpath!=='string' || !config.xpath.trim() || config.xpath.length>2048)
+    if (!config || ![undefined,'next','scroll'].includes(config.mode)) throw Error('不支持的翻页方式')
+    if (config.mode==='scroll') validateScroll(config)
+    else if (typeof config.xpath!=='string' || !config.xpath.trim() || config.xpath.length>2048)
         throw Error('请配置下一页按钮的 XPath')
     if (!Number.isInteger(config.maxPages) || config.maxPages<1 || config.maxPages>100)
         throw Error('采集页数应为 1 至 100')
@@ -62,6 +65,10 @@ async function* pages(adapter,list,config,signal,onPage) {
         return
     }
     validatePagination(config)
+    if (config.mode==='scroll') {
+        yield* scrollList(adapter,list,config,signal,onPage)
+        return
+    }
     const page=adapter.page
     const seen=new Set()
     if (!(await adapter.xpaths(list)).length) return

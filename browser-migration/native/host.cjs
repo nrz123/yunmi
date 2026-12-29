@@ -63,6 +63,9 @@ async function storeAssets(rows,taskId){
     }
     return count
 }
+function revisionOf(saved) {
+    return crypto.createHash('sha256').update(JSON.stringify(saved.step)).digest('hex')
+}
 function parseTask(step){return typeof step==='string'?JSON.parse(step):step}
 async function dispatch(m,{signal,onProgress,abort}={}){
     if(!m||typeof m!=='object')throw new Error('INVALID_MESSAGE')
@@ -121,7 +124,7 @@ async function dispatch(m,{signal,onProgress,abort}={}){
             const old=m.id?await read(id,'-task'):null
             const item={id,name:String(m.name||'新建任务').slice(0,100),step:task,createdAt:old?.createdAt||new Date().toISOString(),updatedAt:new Date().toISOString()}
             await write(id,'-task',item)
-            return {id,name:item.name}
+            return {id,name:item.name,revision:revisionOf(item)}
         }
         case 'list':{
             const files=(await fs.readdir(root)).filter(file=>file.endsWith('-task.json')&&idOk(file.slice(0,-10)))
@@ -166,6 +169,11 @@ async function dispatch(m,{signal,onProgress,abort}={}){
         }
         case 'run':{
             const saved=await read(m.id,'-task')
+            if (m.telegramScheduleRevision!==undefined) {
+                if (m.telegramScheduleRevision!==revisionOf(saved))
+                    throw Error('任务配置已更改，定时采集已停止，请重新确认')
+                require('../telegram/schedule.cjs').validateTask(parseTask(saved.step))
+            }
             const controller=signal?null:new AbortController()
             const timeout=setTimeout(()=>abort?abort('TASK_TIMEOUT'):controller?.abort(),15*60*1000)
             try{
@@ -173,7 +181,9 @@ async function dispatch(m,{signal,onProgress,abort}={}){
                     root,signal:signal||controller.signal,onProgress,read,write,storeAssets
                 })
                 const {id:resultId,assetCount,downloadDir,warnings,telegramScanned,rows}=result
-                return {resultId,assetCount,downloadDir,warnings,telegramScanned,...summary(rows)}
+                // Bound the preview independently from the full, local result.
+                return {resultId,assetCount,downloadDir,warnings,telegramScanned,
+                    telegramStats:result.telegramStats?.slice(0,50),...summary(rows)}
             }finally{clearTimeout(timeout)}
         }
         case 'listResults':{

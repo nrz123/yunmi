@@ -32,3 +32,9 @@
  .telegram-only .flow-area{min-height:260px}
  .telegram-settings fieldset{min-width:0}
 }
+.chat-picker,.chat-chosen{border:1px solid #d7e1ef;border-radius:6px;background:#f5f8fc;padding:10px;line-height:1.5}
+.chat-picker summary{cursor:pointer;color:#245bab;font-weight:600}
+.chat-picker>div{display:grid;gap:5px;max-height:210px;overflow:auto;padding:6px 0}
+.chat-chosen>div{display:flex;align-items:center;gap:6px;margin:6px 0}
+.chat-chosen span:first-child{flex:1;min-width:0}.chat-chosen small,.chat-picker small{color:#536681}
+.telegram-report{padding-left:16px;overflow-wrap:anywhere}

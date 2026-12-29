@@ -119,7 +119,7 @@ class Workflow {
             case 'LoopAction':{
                 const list=(step.List||[]).filter(item=>!item.RecInvalids?.includes(state.depth)).map(item=>state.scope+(item.value||''))
                 if (step.pagination && state.scope) throw Error('自动翻页仅支持最外层元素列表')
-                const report=page=>this.options.onProgress?.({key:step.key,nodeName:step.nodeName,page,completed:this.iterations})
+                const report=(page,meta)=>this.options.onProgress?.({key:step.key,nodeName:step.nodeName,page,completed:this.iterations,...meta})
                 for await (const targets of pages(a,list,step.pagination,this.signal,report)) {
                     for (const target of targets) {
                         this.check()

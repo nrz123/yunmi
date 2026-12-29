@@ -90,12 +90,14 @@ async function project(session, step, chat, message, options) {
 // the previous high water mark and this batch. Visit that gap before advancing.
 async function collect(session, step, options={}) {
     validate(step)
+    if (step.extraChats?.length) throw Error('请选择一个会话预览')
     if (session.accountId !== step.accountId) throw Error('Telegram 账号已更换，请重新选择会话')
     const chat_id = Number(step.chatId)
     const check = () => { if (options.signal?.aborted) throw Error('TASK_CANCELLED') }
     check()
     const chat = await session.invoke({_: 'getChat', chat_id})
-    if (chat.id !== chat_id || !chatKind(chat,session.accountId)) throw Error('此会话不允许保存内容')
+    if (chat.id !== chat_id) throw Error('Telegram 会话标识不匹配')
+    if (!chatKind(chat,session.accountId)) throw Object.assign(Error('此会话不允许保存内容'),{code:403})
     const scope = [step.accountId,step.chatId,step.keyword,step.kind,step.since,step.until]
     // Preserve the original scope string for previously saved forward-only tasks.
     if (step.backfill) scope.push('history')

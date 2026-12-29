@@ -24,7 +24,9 @@ async function main(){
     row.domReadyMs=Date.now()-start
     row.countAtDomReady=await adapter.page.locator('xpath='+spec.list).count()
     const steps=[{nodeName:'LoopAction',pagination:spec.pagination,List:[{value:spec.list}],steps:[{nodeName:'ExtractDataAction',List:[{key:'field',type:'Text',XPath:spec.field}]}]}]
-    const records=await run(steps,adapter)
+    const records=await run(steps,adapter,'',[],{onProgress:p=>{
+     if(p.scrollRound)(row.scrollBatches??=[]).push(p.added)
+    }})
     row.elapsedMs=Date.now()-start
     row.count=records.length
     row.nonempty=records.filter(r=>r[0]?.value?.trim()).length
@@ -38,7 +40,10 @@ async function main(){
   if(report[2].status==='PASS')await check(cases[2],true)
   await check({...cases[0],name:'books-two-pages',expected:40,
       pagination:{xpath:'//li[@class="next"]/a',maxPages:2,timeout:15}})
-  assert.ok(report.length===5&&report.every(r=>r.status==='PASS'),'Live test did not satisfy expected counts; inspect report')
+  await check({...cases[1],name:'scroll-quotes',url:'https://quotes.toscrape.com/scroll',expected:30,
+      pagination:{mode:'scroll',distance:'bottom',containerXPath:'',keyAttribute:'',maxPages:3,timeout:15}})
+  assert.deepEqual(report.at(-1).scrollBatches,[10,10,10])
+  assert.ok(report.length===6&&report.every(r=>r.status==='PASS'),'Live test did not satisfy expected counts; inspect report')
  }finally{await adapter.close()}
 }
 main().catch(e=>{console.error(e);fs.writeFileSync('live-migration-results.json',JSON.stringify(report,null,2));process.exitCode=1})

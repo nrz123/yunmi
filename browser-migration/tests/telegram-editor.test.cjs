@@ -15,14 +15,15 @@ test('editor chooses a Telegram source, previews, runs twice and exports without
     t.after(async()=>{await browser.close();await fs.rm(root,{recursive:true,force:true})})
     const session={accountId:'12',invoke:async q=>{
         if(q._==='getChats')return {chat_ids:[-123]}
-        if(q._==='getChat')return {id:-123,title:'示例群',type:{_:'chatTypeBasicGroup'}}
-        if(q._==='getChatHistory')return {messages:[{id:7,chat_id:-123,sender_id:{user_id:17},date:1735689600,
+        if(q._==='searchChatsOnServer')return {chat_ids:[-456]}
+        if(q._==='getChat')return {id:q.chat_id,title:q.chat_id===-123?'示例群':'测试频道',type:{_:'chatTypeBasicGroup'}}
+        if(q._==='getChatHistory')return {messages:[{id:7,chat_id:q.chat_id,sender_id:{user_id:17},date:1735689600,
             can_be_saved:true,content:{_:'messageText',text:{text:'hello 消息'}}}]}
         throw Error('unexpected request '+q._)
     }}
     const page=await browser.newPage({viewport:{width:460,height:850}})
     page.setDefaultTimeout(12000)
-    const calls=[],errors=[]
+    const calls=[],errors=[],runs=[]
     page.on('pageerror',e=>errors.push(e.message))
     page.on('dialog',d=>d.accept())
     const read=async(id,suffix)=>JSON.parse(await fs.readFile(path.join(root,id+suffix+'.json'),'utf8'))
@@ -35,10 +36,11 @@ test('editor chooses a Telegram source, previews, runs twice and exports without
             return {preview:rows,count:rows.length,scanned}
         }
         if(m.type==='run'){
+            runs.push(m)
             const saved=await read(m.id,'-task')
             const result=await runWorkflow(saved,saved.step,m,{root,read,write,storeAssets,
                 signal:new AbortController().signal,openTelegram:(_,fn)=>fn(session)})
-            return {resultId:result.id,preview:result.rows,count:result.rows.length}
+            return {resultId:result.id,preview:result.rows,count:result.rows.length,telegramStats:result.telegramStats}
         }
         return dispatch(m)
     })
@@ -79,10 +81,31 @@ test('editor chooses a Telegram source, previews, runs twice and exports without
     assert.equal(results.results[0].taskId,results.results[1].taskId)
     const rows=(await dispatch({type:'resultPage',id:results.results.find(r=>r.count===1).id})).rows
     assert.equal(rows[0].at(-1).value,'hello 消息')
+    await page.getByLabel('搜索 Telegram 会话').fill('测试')
+    await click('搜索会话')
+    await page.locator('.chat-picker summary').click()
+    await page.getByText('群组 · 测试频道 (-456)',{exact:true}).last().click()
+    await page.getByText('已绑定 2 个会话').waitFor()
+    await click('设为预览')
+    await click('预览消息')
+    await page.locator('.telegram-sample').getByText('hello 消息').waitFor()
+    await click('定时采集')
+    await page.getByLabel('定时采集次数').fill('2')
+    await click('确认范围')
+    await page.getByText(/定时采集已完成 1 .* 2 轮，累计 1 条/).waitFor()
+    assert.equal(runs.length,3)
+    assert.ok(runs[2].telegramScheduleRevision)
+    assert.deepEqual(runs[2].confirmTelegram[0].chatIds,['-456','-123'])
+    assert.equal(await page.locator('.telegram-report li').count(),2)
+    await click('停止运行')
+    await page.getByText(/已停止运行/).waitFor()
+    assert.equal((await dispatch({type:'listResults'})).total,3)
     const [download]=await Promise.all([page.waitForEvent('download'),page.getByText(/^导\s*出$/).first().click()])
     const json=JSON.parse(await fs.readFile(await download.path(),'utf8'))
     assert.equal(json.step.steps[0].chatId,'')
     assert.equal(json.step.steps[0].accountId,'')
+    assert.deepEqual(json.step.steps[0].extraChats,[])
+    assert.ok(!JSON.stringify(json).includes('测试频道'))
     assert.equal(json.step.steps[0].keyword,'hello')
     assert.equal(json.step.steps[0].backfill,true)
     await page.locator('.palette button').filter({hasText:'打开网页'}).click()
@@ -93,5 +116,15 @@ test('editor chooses a Telegram source, previews, runs twice and exports without
     const [mixed]=await Promise.all([page.waitForEvent('download'),page.getByText(/^导\s*出$/).first().click()])
     const workflow=JSON.parse(await fs.readFile(await mixed.path(),'utf8'))
     assert.deepEqual(workflow.step.steps[1].steps[0].pagination,{xpath:'//a[@rel="next"]',maxPages:5,timeout:10})
+    await page.getByLabel('列表加载方式').selectOption('scroll')
+    await page.getByLabel('滚动方式').selectOption('screen')
+    await page.getByLabel('行唯一标识属性').fill('data-id')
+    await page.getByLabel('滚动区域 XPath').fill('//main')
+    const [scroll]=await Promise.all([page.waitForEvent('download'),page.getByText(/^导\s*出$/).first().click()])
+    const scrolling=JSON.parse(await fs.readFile(await scroll.path(),'utf8'))
+    assert.deepEqual(scrolling.step.steps[1].steps[0].pagination,{
+        mode:'scroll',maxPages:10,timeout:5,distance:'screen',containerXPath:'//main',keyAttribute:'data-id'
+    })
+    assert.equal(await page.getByRole('button',{name:'定时采集'}).count(),0)
     assert.deepEqual(errors,[])
 })
