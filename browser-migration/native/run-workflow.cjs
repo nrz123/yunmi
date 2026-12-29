@@ -35,6 +35,7 @@ async function execute(saved,task,web,session,{root,read,write,storeAssets,signa
         if (e.code === 'ENOENT') return []
         throw e
     }) : [])
+    const visited = new Set()
     const closeOnAbort = () => adapter?.close().catch(()=>{})
     const telegram = async step => {
         const batch = await collect(session, step, {
@@ -43,6 +44,7 @@ async function execute(saved,task,web,session,{root,read,write,storeAssets,signa
         })
         scanned += batch.scanned
         if (step.incremental) {
+            visited.add(step.key)
             cursors.set(step.key,batch.cursor)
             changed = true
         }
@@ -63,13 +65,15 @@ async function execute(saved,task,web,session,{root,read,write,storeAssets,signa
         }
         check()
         const rows = await run(task.steps,adapter,'',[],{
-            signal, maxIterations:10000, checkData:async()=>false, onProgress,
+            signal, maxIterations:10000, onProgress,
             persistentSession:Boolean(lease), telegram:session ? telegram : undefined
         })
         check()
         const assetCount = await storeAssets(rows,saved.id)
         if (Buffer.byteLength(JSON.stringify(rows)) > 20*1024*1024) throw Error('RESULT_TOO_LARGE')
-        if (session && [...cursors.values()].some(cursor => cursor.before)) warnings.push('TELEGRAM_PENDING')
+        const updated = [...visited].map(key => cursors.get(key))
+        if (updated.some(cursor => cursor.before)) warnings.push('TELEGRAM_PENDING')
+        if (updated.some(cursor => cursor.older)) warnings.push('TELEGRAM_HISTORY_PENDING')
         const result = {id:randomUUID(),taskId:saved.id,taskName:saved.name,
             createdAt:new Date().toISOString(),rows,assetCount,downloadDir,warnings}
         if (session) result.telegramScanned = scanned

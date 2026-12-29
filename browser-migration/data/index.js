@@ -1,4 +1,5 @@
-import {combinedHistory} from './history.cjs'
+import {openPageEditor} from './PageEditor.jsx'
+import {combinedHistory,distinctHistoryRows} from './history.cjs'
 import {showMedia} from './preview.js'
 import nativeClient from '../extension/native-client.js'
 import {columns,indexRow,fieldIndex,createFilter,matrix,csv} from './table-model.cjs'
@@ -20,8 +21,12 @@ function updateButtons(){
  for(const id of ['refresh','csv','xlsx','json','delete','deleteResult','prev','next','selectPage','search','field','scope'])$(id).disabled=state.busy||!has
  $('combine').disabled=state.busy||!state.result?.taskId
  $('combine').textContent=combined?'返回单次采集结果':'合并查看同一任务'
+ $('distinct').hidden=!combined
+ $('distinct').disabled=state.busy||!combined
+ $('distinct').textContent=state.allRows?'恢复全部批次行':'隐藏重复行'
  $('delete').disabled=state.busy||combined||!state.selected.size
  if(combined)for(const id of ['deleteResult','selectPage'])$(id).disabled=true
+ $('webTemplate').disabled=state.busy||!has||!state.cols.length
  $('analyze').disabled=state.busy||!has||combined
  $('openMedia').disabled=state.busy||!has||!state.hasMedia||combined
  $('historyPrev').disabled=state.busy||state.historyOffset===0
@@ -42,7 +47,7 @@ async function history(){
  $('historyCount').textContent='历史结果 '+r.total+' 次'
 }
 function clearResult(){
- state.result=null;state.revision=null;state.hasMedia=false;state.cols=[];state.selected.clear();state.page=0;editing=null
+ state.allRows=null;state.result=null;state.revision=null;state.hasMedia=false;state.cols=[];state.selected.clear();state.page=0;editing=null
  $('search').value='';$('field').replaceChildren(new Option('所有字段',''));$('history').value=''
  $('resultInfo').textContent='尚未选择结果';$('media').textContent=''
  render()
@@ -59,7 +64,7 @@ async function load(id){
  status('已读取 '+r.rows.length+' 条完整数据')
 }
 function display(r){
- state.result=r;state.hasMedia=r.rows.some(row=>row.some(f=>f.asset));state.cols=columns(r.rows);state.selected.clear();state.page=0
+ state.allRows=null;state.result=r;state.hasMedia=r.rows.some(row=>row.some(f=>f.asset));state.cols=columns(r.rows);state.selected.clear();state.page=0
  $('search').value='';$('field').replaceChildren(new Option('所有字段',''))
  for(const c of state.cols)$('field').add(new Option(c.label,c.id))
  $('resultInfo').textContent=(r.taskName||'采集结果')+' · '+r.rows.length+' 条 · '+
@@ -130,12 +135,33 @@ async function mutate(operation,args){
 function download(blob,name){const url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000)}
 function exportRows(){return $('scope').value==='filtered'?filtered().map(x=>x.row):state.result.rows}
 function filename(ext){return 'yunmi-'+(state.result.id||state.result.taskId+'-history')+'.'+ext}
+$('webTemplate').onclick=()=>{
+ const rows=exportRows()
+ if(!rows.length)return status('没有可生成网页的数据，请调整筛选条件',true)
+ openPageEditor({rows,cols:state.cols,name:state.result.taskName,download})
+}
 $('analyze').onclick=()=>{if(state.result)chrome.tabs.create({url:chrome.runtime.getURL('analysis.html')+'?id='+encodeURIComponent(state.result.id)}).catch(e=>status(e.message,true))}
 $('reload').onclick=()=>action(history)
 $('historyPrev').onclick=()=>action(async()=>{state.historyOffset=Math.max(0,state.historyOffset-historySize);await history()})
 $('historyNext').onclick=()=>action(async()=>{state.historyOffset+=historySize;await history()})
 $('history').onchange=()=>{const id=$('history').value;if(id)action(()=>load(id))}
 $('combine').onclick=()=>action(()=>state.result.batches?load(state.singleId):combine())
+$('distinct').onclick=()=>action(async()=>{
+ const result=state.result
+ if(!result?.batches)return
+ if(state.allRows){
+  result.rows=state.allRows
+  state.allRows=null
+  status('已恢复全部 '+result.rows.length+' 条记录')
+ }else{
+  const distinct=distinctHistoryRows(result.rows)
+  state.allRows=result.rows
+  result.rows=distinct
+  status('已隐藏 '+(state.allRows.length-distinct.length)+' 条重复记录，保留最近批次。导出和网页模板使用去重后的数据，原始结果不变。')
+ }
+ state.page=0
+ render()
+})
 $('refresh').onclick=()=>action(()=>state.result.batches?combine():load(state.result.id))
 $('search').oninput=$('field').onchange=()=>{state.page=0;state.selected.clear();render()}
 $('prev').onclick=()=>{state.page--;render()}

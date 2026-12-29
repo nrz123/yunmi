@@ -35,4 +35,21 @@ async function combinedHistory(native, taskId, onProgress) {
     }
     return {taskId,taskName:batches.at(-1).taskName,batches:batches.map(b=>b.id),rows}
 }
-module.exports = {combinedHistory}
+// Combined rows always start with two synthetic batch columns. Keep the
+// latest copy and its provenance, without changing the original batches.
+function distinctHistoryRows(rows) {
+    const seen = new Set(), result = []
+    for (let i=rows.length-1;i>=0;i--) {
+        const row=rows[i]
+        const fields=row.slice(2)
+        const valid=fields.some(f=>String(f.value??'').trim()) && fields.every(f=>!f.status || f.status==='ok')
+        if (valid) {
+            const key=JSON.stringify(fields.map(f=>[f.source??'web',f.key??f.name,f.type,!!f.asset,String(f.value??'')]))
+            if (seen.has(key)) continue
+            seen.add(key)
+        }
+        result.push(row)
+    }
+    return result.reverse()
+}
+module.exports = {combinedHistory,distinctHistoryRows}

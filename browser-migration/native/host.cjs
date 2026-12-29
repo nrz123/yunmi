@@ -96,7 +96,7 @@ async function dispatch(m,{signal,onProgress,abort}={}){
             const task=parseTask(m.task)
             const allowed=new Set(['NavigateAction','CookieAction','EnterTextAction','ClickAction','ExtractDataAction','LoopAction','BranchAction','WaitAction','EditAction','PageAction','QuitAction','TelegramAction'])
             let count=0;const keys=new Set()
-            function validate(steps,depth=0){
+            function validate(steps,depth=0,inLoop=false){
                 if(!Array.isArray(steps)||depth>32)throw Error('INVALID_WORKFLOW')
                 for(const step of steps){
                     if(!step||!allowed.has(step.nodeName)||++count>500||typeof step.key!=='string'||keys.has(step.key))throw Error('INVALID_NODE')
@@ -104,7 +104,11 @@ async function dispatch(m,{signal,onProgress,abort}={}){
                     if(step.List!=null&&!Array.isArray(step.List))throw Error('INVALID_LIST')
                     if(step.nodeName==='TelegramAction')telegram.validate(step,false)
                     if(step.nodeName==='NavigateAction')for(const item of step.List||[])if(item?.value)validateUrl(item.value)
-                    if(step.steps!=null)validate(step.steps,depth+1)
+                    if(step.pagination!==undefined) {
+                        if(step.nodeName!=='LoopAction'||inLoop)throw Error('自动翻页仅支持最外层元素列表')
+                        require('../pagination.cjs').validatePagination(step.pagination)
+                    }
+                    if(step.steps!=null)validate(step.steps,depth+1,inLoop||step.nodeName==='LoopAction')
                 }
             }
             validate(task?.steps)

@@ -9,10 +9,10 @@
 | dataShow.js | Complete per-run data table, search/filter, edit/delete, Excel/CSV/JSON, media path shown; combined read-only per-task history with export and inline local media preview added in 0.4.2 |
 | login.js, cloud.js, manage.js, cloudDataShow.js | Not ported; requires authenticated API client and actual server/worker integration |
 | dataAnalysis.js, createAnalysis.js, showAnalysis.js, model.js | Local graph templates, field groups, regex, SVG relation visualization and persistence implemented in 0.3.20; cloud sources and full-graph layout remain pending |
-| webList.js, addWeb.js, createWeb.js, webPage.js, dataSelect.js | Not ported: HTML templates, placeholders, directory/filter configuration, publishing/querying |
+| webList.js, addWeb.js, createWeb.js, webPage.js, dataSelect.js | Local HTML templates, field bindings, regex replacements, cascading directory filters, JSON import/export, preview and static HTML export. Remote publishing and server queries remain pending |
 | home.js | Workflow editor default; native tab model instead of original Electron pane manager |
 ## Intentional differences
-No browser fingerprint overrides, unrestricted script injection, protected streaming interception or bypassing cross-origin browser restrictions. The original local CheckData callback always returned false; current runner is equivalent on that point. Server Slice scheduling is not connected to the client migration. Standard Chrome APIs replace Electron-specific UI/window lifecycle.
+No browser fingerprint overrides, unrestricted script injection, protected streaming interception or bypassing cross-origin browser restrictions. CheckData now compares completed fields at each branch within a run. Existing workflows with that option can execute previously inactive branches. Server Slice scheduling is not connected to the client migration. Standard Chrome APIs replace Electron-specific UI/window lifecycle.
 ## Verification boundaries
 Source comparison is not proof of parity. Tests cover local fixtures and demo sites, not every website. Full original cloud deployment needs a configured test server, MySQL and worker; no credentials or deployment target were supplied. Preserve original main and separate cloud/server repos.
 
@@ -20,3 +20,5 @@ Source comparison is not proof of parity. Tests cover local fixtures and demo si
 
 
 0.4.2: TelegramAction extends the existing interpreter. Pure Telegram workflows skip Chrome. Mixed workflows keep the web and Telegram rows separate. Task export/import clears local profile and Telegram bindings. TDLib is optional, and authorization runs in the local terminal. No desktop or mobile UI driver was added. The Windows launcher test checks the current package version.
+
+0.5.0 adds optional same-tab pagination for outer element lists, a reversible distinct view over combined batches, local result templates, historical Telegram backfill and opt-in metadata. Installed-extension testing, local fixtures, public-site checks and authorized Telegram account tests are separate verification scopes.

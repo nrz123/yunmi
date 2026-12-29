@@ -1,10 +1,13 @@
 // Interpreter for the original Yunmi task JSON. No Electron APIs are used.
 const fs=require('node:fs')
+const {createHash}=require('node:crypto')
+const {pages}=require('./pagination.cjs')
 const {ChromeAdapter}=require('./chrome-adapter.cjs')
 class Workflow {
     constructor(adapter,options={}){
         this.adapter=adapter;this.options=options;this.rows=[];this.buffer=[]
         this.nodes=new Map();this.queues=new Map();this.signal=options.signal
+        this.seenRows=new Map()
         this.maxIterations=options.maxIterations??10000;this.iterations=0
     }
     check(){
@@ -23,6 +26,19 @@ class Workflow {
     progress(step){this.options.onProgress?.({key:step.key||'',nodeName:step.nodeName||'Unknown',completed:this.iterations})}
     flush(){
         if(this.buffer.length){this.rows.push(this.buffer.map(field=>({...field})));this.buffer=[]}
+    }
+    duplicate(step) {
+        // Check the in-progress row at this particular branch. A missing
+        // field should not turn a temporary loading error into a match.
+        if (!this.buffer.some(f=>String(f.value??'').trim()) ||
+            this.buffer.some(f=>f.status && f.status!=='ok')) return false
+        const entries=this.buffer.map(f=>[f.key??f.name,String(f.value??'')])
+        const digest=createHash('sha256').update(JSON.stringify(entries)).digest('hex')
+        if (!this.seenRows.has(step)) this.seenRows.set(step,new Set())
+        const seen=this.seenRows.get(step)
+        if (seen.has(digest)) return true
+        seen.add(digest)
+        return false
     }
     async execute(steps,scope=''){
         this.index(steps)
@@ -102,11 +118,15 @@ class Workflow {
                 })
             case 'LoopAction':{
                 const list=(step.List||[]).filter(item=>!item.RecInvalids?.includes(state.depth)).map(item=>state.scope+(item.value||''))
-                for(const target of await a.xpaths(list)){
-                    this.check()
-                    const result=await this.nested(step,{...state,scope:target})
-                    if(result==='End')return 'End'
-                    if(result==='Break')break
+                if (step.pagination && state.scope) throw Error('自动翻页仅支持最外层元素列表')
+                const report=page=>this.options.onProgress?.({key:step.key,nodeName:step.nodeName,page,completed:this.iterations})
+                for await (const targets of pages(a,list,step.pagination,this.signal,report)) {
+                    for (const target of targets) {
+                        this.check()
+                        const result=await this.nested(step,{...state,scope:target})
+                        if (result==='End') return 'End'
+                        if (result==='Break') return
+                    }
                 }
                 break
             }
@@ -137,7 +157,8 @@ class Workflow {
                 break
             case 'BranchAction':{
                 if(step.Else&&state.judge){state.judge=false;break}
-                if(step.CheckData)state.judge=Boolean(await (this.options.checkData?.(this.buffer)??false))
+                if(step.CheckData)state.judge=this.options.checkData ?
+                    Boolean(await this.options.checkData(this.buffer)) : this.duplicate(step)
                 else state.judge=await a.exists(xpath())
                 if(state.judge)return this.nested(step,state)
                 break

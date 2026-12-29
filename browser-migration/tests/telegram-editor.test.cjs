@@ -42,15 +42,15 @@ test('editor chooses a Telegram source, previews, runs twice and exports without
         }
         return dispatch(m)
     })
-    await page.addInitScript(()=>{
+    await page.addInitScript(version=>{
         window.chrome=window.chrome||{}
         window.chrome.tabs={query:async()=>[]}
-        window.chrome.runtime={getManifest:()=>({version:'0.4.2'}),connectNative(){
+        window.chrome.runtime={getManifest:()=>({version}),connectNative(){
             let reply
             return {disconnect(){},onMessage:{addListener(fn){reply=fn}},onDisconnect:{addListener(){}},
                 postMessage(m){window.testNative(m).then(r=>reply({ok:true,...r}),e=>reply({ok:false,error:e.message}))}}
         }}
-    })
+    },require('../extension/manifest.json').version)
     await page.route('http://localhost/**',async route=>{
         const name=new URL(route.request().url()).pathname.slice(1)
         if(!['editor.html','editor-bundle.js','editor-bundle.css'].includes(name))return route.abort()
@@ -66,6 +66,7 @@ test('editor chooses a Telegram source, previews, runs twice and exports without
     await click('刷新会话')
     await page.getByLabel('选择 Telegram 会话').selectOption('-123')
     await page.getByLabel('Telegram 关键词').fill('hello')
+    await page.getByText('分批回采历史，再追踪新增').click()
     await click('预览消息')
     await page.locator('.telegram-sample').getByText('hello 消息').waitFor()
     assert.equal((await dispatch({type:'listResults'})).total,0)
@@ -83,7 +84,14 @@ test('editor chooses a Telegram source, previews, runs twice and exports without
     assert.equal(json.step.steps[0].chatId,'')
     assert.equal(json.step.steps[0].accountId,'')
     assert.equal(json.step.steps[0].keyword,'hello')
+    assert.equal(json.step.steps[0].backfill,true)
     await page.locator('.palette button').filter({hasText:'打开网页'}).click()
     assert.equal(await page.locator('.navigation').isVisible(),true)
+    await page.locator('.palette button').filter({hasText:'元素列表'}).click()
+    await page.getByText('采集列表后自动翻页').click()
+    await page.getByLabel('下一页 XPath').fill('//a[@rel="next"]')
+    const [mixed]=await Promise.all([page.waitForEvent('download'),page.getByText(/^导\s*出$/).first().click()])
+    const workflow=JSON.parse(await fs.readFile(await mixed.path(),'utf8'))
+    assert.deepEqual(workflow.step.steps[1].steps[0].pagination,{xpath:'//a[@rel="next"]',maxPages:5,timeout:10})
     assert.deepEqual(errors,[])
 })

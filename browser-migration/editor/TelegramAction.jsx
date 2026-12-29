@@ -6,7 +6,7 @@ import {native} from './bridge.js'
 export function confirmSources(nodes) {
     if (!nodes.length) return {text:'', request:{}}
     nodes.forEach(s => validate(s))
-    const scope = nodes.map(s => '账号 '+s.accountId+' · '+s.title+' ('+s.chatId+') · 检查 '+s.limit+' 条'+(s.media?' · 保存附件':'')).join('\n')
+    const scope = nodes.map(s => '账号 '+s.accountId+' · '+s.title+' ('+s.chatId+') · 检查 '+s.limit+' 条'+(s.backfill?' · 历史回采后追踪新增':'')+(s.media?' · 保存附件':'')).join('\n')
     return {
         text:'\n仅采集有权保存的 Telegram 内容。\n'+scope,
         request:{confirmTelegram:permissions(nodes)}
@@ -47,7 +47,7 @@ export default function TelegramAction({s,redraw,busy,go,sample}) {
         </label>}
         {s.chatId && <strong>已绑定 {s.title} ({s.chatId})</strong>}
         <Space wrap>
-            <label>每次检查最近 <InputNumber aria-label="检查消息数" min={1} max={1000} precision={0} value={s.limit} disabled={busy} onChange={limit=>change({limit})}/> 条</label>
+            <label>每次最多检查 <InputNumber aria-label="检查消息数" min={1} max={1000} precision={0} value={s.limit} disabled={busy} onChange={limit=>change({limit})}/> 条</label>
             <select aria-label="Telegram 消息类型" disabled={busy} value={s.kind} onChange={e=>change({kind:e.target.value})}>
                 {Object.entries(kinds).map(([key,label])=><option key={key} value={key}>{label}</option>)}
             </select>
@@ -57,7 +57,10 @@ export default function TelegramAction({s,redraw,busy,go,sample}) {
             <label>起始日期 (UTC) <input type="date" value={s.since} disabled={busy} onChange={e=>change({since:e.target.value})}/></label>
             <label>结束日期 (UTC) <input type="date" value={s.until} disabled={busy} onChange={e=>change({until:e.target.value})}/></label>
         </Space>
-        <Checkbox checked={s.incremental} disabled={busy} onChange={e=>change({incremental:e.target.checked})}>增量采集，保存结果后记录进度</Checkbox>
+        <Checkbox checked={s.incremental} disabled={busy} onChange={e=>change({incremental:e.target.checked,backfill:e.target.checked && !!s.backfill})}>增量采集，保存结果后记录进度</Checkbox>
+        {s.incremental && <Checkbox checked={!!s.backfill} disabled={busy}
+            onChange={e=>change({backfill:e.target.checked})}>分批回采历史，再追踪新增</Checkbox>}
+        {s.backfill && <small>每次运行向前回采一批，直到起始日期或可读历史末尾。切换回采模式会重建进度，可能与旧批次重复。</small>}
         <fieldset><legend>提取字段</legend>
             {Object.entries(fields).map(([key,label])=><Checkbox key={key} disabled={busy} checked={s.fields.includes(key)}
                 onChange={e=>toggle(key,e.target.checked)}>{key==='path'?'下载附件（单个 ≤ 100 MiB）':label}</Checkbox>)}

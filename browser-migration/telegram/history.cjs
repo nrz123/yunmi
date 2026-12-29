@@ -36,25 +36,45 @@ function attachment(c) {
         case 'messageDocument': return {file:c.document.document, name:c.document.file_name}
         case 'messageAudio': return {file:c.audio.audio, name:c.audio.file_name}
         case 'messageAnimation': return {file:c.animation.animation, name:c.animation.file_name || 'animation.mp4'}
+        case 'messageVideoNote': return {file:c.video_note.video, name:'video-note.mp4'}
         case 'messageVoiceNote': return {file:c.voice_note.voice, name:'voice.ogg'}
         default: return {}
     }
 }
 
+// TDLib entity offsets and JS string indices both use UTF-16 code units.
+// Keep URLs as plain text. Never follow them or request a link preview.
+function messageLinks(formatted) {
+    const links = new Set()
+    for (const entity of formatted?.entities || []) {
+        const {type,offset,length} = entity
+        if (type._ === 'textEntityTypeTextUrl') links.add(type.url)
+        if (type._ === 'textEntityTypeUrl') links.add(formatted.text.slice(offset,offset+length))
+    }
+    return [...links].join('\n')
+}
+
 async function project(session, step, chat, message, options) {
-    if (!message.can_be_saved || message.self_destruct_type || message.auto_delete_in > 0 ||
-        message.sending_state || message.scheduling_state || message.restriction_info) return
+    if (!message.can_be_saved || message.self_destruct_type || message.self_destruct_in > 0 || message.auto_delete_in > 0 ||
+        message.content?.is_secret || message.sending_state || message.scheduling_state || message.restriction_info) return
     const c = message.content
     const type = c._.slice('message'.length).replace(/^./,ch => ch.toLowerCase())
     if (step.kind !== 'all' && type !== step.kind) return
-    const text = c.text?.text ?? c.caption?.text ?? c.poll?.question?.text ?? ''
+    const formatted = c.text ?? c.caption ?? c.poll?.question
+    const text = formatted?.text ?? c.sticker?.emoji ?? ''
     if (!text.toLowerCase().includes(step.keyword.toLowerCase())) return
     const {file,name} = attachment(c)
     const sender = message.sender_id
+    const info = message.interaction_info
     const values = {
         chatId:chat.id, chat:chat.title, id:message.id, time:new Date(message.date*1000).toISOString(),
         type, text, signature:message.author_signature, sender:sender?.user_id ?? sender?.chat_id,
-        reply:message.reply_to?.message_id, views:message.interaction_info?.view_count, file:name
+        reply:message.reply_to?.message_id || '', replyChat:message.reply_to?.chat_id || '',
+        topic:message.topic_id?.forum_topic_id, album:message.media_album_id === '0' ? '' : message.media_album_id,
+        edited:message.edit_date ? new Date(message.edit_date*1000).toISOString() : '',
+        links:step.fields.includes('links') ? messageLinks(formatted) : '',
+        views:info?.view_count, forwards:info?.forward_count, replies:info?.reply_info?.reply_count,
+        reactions:info?.reactions?.reactions?.reduce((sum,r) => sum+r.total_count,0), file:name
     }
     const row = step.fields.map(f => ({
         key:'telegram.'+f, source:'telegram', name:fields[f], type:'Text', value:String(values[f] ?? ''), status:'ok'
@@ -76,17 +96,25 @@ async function collect(session, step, options={}) {
     check()
     const chat = await session.invoke({_: 'getChat', chat_id})
     if (chat.id !== chat_id || !chatKind(chat,session.accountId)) throw Error('此会话不允许保存内容')
-    const fingerprint = JSON.stringify([step.accountId,step.chatId,step.keyword,step.kind,step.since,step.until])
+    const scope = [step.accountId,step.chatId,step.keyword,step.kind,step.since,step.until]
+    // Preserve the original scope string for previously saved forward-only tasks.
+    if (step.backfill) scope.push('history')
+    const fingerprint = JSON.stringify(scope)
     const prior = step.incremental && !options.preview && options.cursor?.fingerprint === fingerprint ? options.cursor : null
-    const floor = prior?.last ?? 0
-    let high = prior?.high ?? floor, before = prior?.before ?? 0, scanned = 0, gap = false
+    // Freeze the top ID during an initial historical sweep. Once the lower
+    // bound is reached it becomes the floor for the normal catch-up pass.
+    const history = step.backfill && !options.preview && (!prior || !!prior.older)
+    const floor = history ? 0 : prior?.last ?? 0
+    let high = prior?.high ?? prior?.last ?? 0
+    let before = prior?.older ?? prior?.before ?? 0
+    let scanned = 0, gap = false
     const limit = options.preview ? Math.min(100,step.limit) : step.limit
     const rows = []
     // Jump directly to a historical range instead of spending the scan
     // allowance on newer messages that cannot match the selected date.
     let anchor = 0
-    const end = step.until && Date.parse(step.until)/1000 + 86399
-    if (!before && end && end < Date.now()/1000) {
+    const end = step.until ? Date.parse(step.until)/1000 + 86399 : null
+    if (!before && end !== null && end < Date.now()/1000) {
         try {
             const latest = await session.invoke({_: 'getChatMessageByDate', chat_id, date:end})
             anchor = latest.id
@@ -95,7 +123,9 @@ async function collect(session, step, options={}) {
             return {rows,scanned,cursor:{fingerprint,last:floor}}
         }
     }
-    scan: while (scanned < limit) {
+    // At the limit, look at the next eligible ID only. This distinguishes a
+    // full final page from a pending range even when a response was short.
+    scan: while (true) {
         check()
         const {messages} = await session.invoke({_: 'getChatHistory', chat_id, from_message_id:before || anchor,
             offset:0, limit:Math.min(100,limit-scanned+2), only_local:false})
@@ -110,7 +140,7 @@ async function collect(session, step, options={}) {
             before = m.id
             high = Math.max(high,m.id)
             scanned++
-            if (end && m.date > end) continue
+            if (end !== null && m.date > end) continue
             check()
             const row = await project(session,step,chat,m,options)
             if (row) rows.push(row)
@@ -118,11 +148,12 @@ async function collect(session, step, options={}) {
         }
         options.progress?.({scanned,matched:rows.length})
         if (before === start) break
-        if (scanned === limit && prior) gap = true // A short page may not include the next ID.
+        if (scanned === limit && !prior && !history) break
     }
     check()
-    // First run intentionally starts with a bounded recent window.
-    const cursor = gap && prior ? {fingerprint,last:floor,high,before} : {fingerprint,last:high}
+    let cursor = {fingerprint,last:high}
+    if (gap && history) cursor.older = before
+    else if (gap && prior) cursor = {fingerprint,last:floor,high,before}
     return {rows,scanned,cursor}
 }
 

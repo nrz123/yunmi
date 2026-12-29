@@ -23,7 +23,7 @@ async function main(){
     else await adapter.open(spec.url)
     row.domReadyMs=Date.now()-start
     row.countAtDomReady=await adapter.page.locator('xpath='+spec.list).count()
-    const steps=[{nodeName:'LoopAction',List:[{value:spec.list}],steps:[{nodeName:'ExtractDataAction',List:[{key:'field',type:'Text',XPath:spec.field}]}]}]
+    const steps=[{nodeName:'LoopAction',pagination:spec.pagination,List:[{value:spec.list}],steps:[{nodeName:'ExtractDataAction',List:[{key:'field',type:'Text',XPath:spec.field}]}]}]
     const records=await run(steps,adapter)
     row.elapsedMs=Date.now()-start
     row.count=records.length
@@ -36,7 +36,9 @@ async function main(){
   }
   for(const spec of cases)await check(spec)
   if(report[2].status==='PASS')await check(cases[2],true)
-  assert.ok(report.length===4&&report.every(r=>r.status==='PASS'),'Live test did not satisfy expected counts; inspect report')
+  await check({...cases[0],name:'books-two-pages',expected:40,
+      pagination:{xpath:'//li[@class="next"]/a',maxPages:2,timeout:15}})
+  assert.ok(report.length===5&&report.every(r=>r.status==='PASS'),'Live test did not satisfy expected counts; inspect report')
  }finally{await adapter.close()}
 }
 main().catch(e=>{console.error(e);fs.writeFileSync('live-migration-results.json',JSON.stringify(report,null,2));process.exitCode=1})

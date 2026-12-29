@@ -2,7 +2,34 @@
 
 This branch replaces Electron's embedded WebContentsView and IPC bridge with a Chrome extension UI plus a local Native Messaging runner. The original Electron application and its `src/browser.js` task JSON remain unchanged on the main branch. The extension is not an iframe browser: it controls the user's real Chrome tab for element selection/preview and launches a separate, isolated Chrome context for task execution (visible by default; optional headless mode).
 
-## 0.4.2 · 网页与 Telegram
+## 0.5.0 · 网页与 Telegram
+
+### 采集多页网页
+
+1. 用编辑模式点选两行的同一字段，点“一键选中相似元素”，再点“采集数据”。在流程图中选中生成的 **元素列表**。
+2. 在网页点选“下一页”按钮，勾选 **采集列表后自动翻页**，检查下一页 XPath。也可直接输入，或点“使用选中的下一页按钮”替换。首次验证建议设为 2 页。优先使用跨页不变的选择器，例如 `//a[@rel="next"]`。首尾页的按钮位置可能不同。
+3. 完整运行从当前列表开始，按设置最多采集 1 至 100 页。每次点击后等待列表内容更新，默认 10 秒。缺少或禁用按钮、返回已采集列表、遇到 Break 或达到上限时结束。匹配多个按钮、列表未更新或打开新标签的链接会报错。预览只查看当前列表。
+4. 仅最外层的元素列表支持自动翻页。适用于同标签页替换列表的页面。列表是否变化取决于行文本、首个链接和图片地址。相同内容的不同页可能被视为同页，持续追加的瀑布流可能重复采集。请先确认按钮指向正确，子流程结束时应停留在列表页。
+
+**旧任务兼容提醒**　原版“条件判断 → 数据查重”始终返回假。从本版开始，勾选后会实际触发子流程。将该节点放在提取之后。同一次运行中，同一节点再次遇到字段键、顺序和值相同的当前记录时条件成立。空记录和提取报错的记录不参与查重。查重本身保留原始行。升级前已使用此选项的任务请检查子流程中的点击、输入、退出等操作。
+
+### Telegram 历史回采
+
+在 **Telegram 消息** 中选择会话，设好 UTC 日期范围、消息类型和条数。保留“增量采集”并勾选 **分批回采历史，再追踪新增**。每次运行从上批最早消息之前继续，按检查数量计数，未匹配的消息也占用额度。看到“还有更早的历史消息”时再次运行。回采完成后再运行以补采期间新增的消息。预览仅展示筛选范围内的最近样例。
+
+默认关闭回采，沿用旧任务的增量进度。切换回采模式或更改筛选条件会重建起点，可能与旧结果重叠。混合任务再次运行时也会重跑网页步骤。如果要独立补采历史，建议使用纯 Telegram 任务。新字段包括正文链接、编辑时间、回复会话、论坛话题、相册、转发、回复和表情反应数。新增视频留言、投票和贴纸筛选。投票提取问题，贴纸提取表情，视频留言可按附件选项下载。不会打开消息链接。
+
+### 用采集结果制作离线网页
+
+- 在 **采集数据管理** 中选定一次采集或点“合并查看同一任务”。合并后可用“隐藏重复行”忽略批次时间和编号，按原始字段顺序、来源、键、类型、媒体标记和值比较，保留最近一份。空行和出错记录保留。导出和网页模板会使用当前视图，原始结果不变。
+- 在导出范围中选择“导出全部”或“导出筛选结果”，点 **网页模板**。默认模板展示前几个字段。修改 HTML 后，在字段绑定中填选择器，选择文本、鼠标提示、无障碍标签或网页链接。可给同一元素的不同属性分别绑定字段。每个绑定最多 8 条按顺序执行的正则替换，支持捕获组。预览每页 10 条。
+- 例如输入 `<article><h2 class="chat"></h2><p class="body"></p></article>`，将 `.chat` 绑定到会话名称，`.body` 绑定到正文。移除多余的默认绑定。点“添加目录”，选择会话名称，再添加下级并选消息类型。在预览区选定需要的类别，点击“导出离线网页”。
+- 最多 4 组目录，每组最多 4 级。组内逐级联动，组间取交集。每级最多 1000 个选项。导出文件包含全部匹配记录和目录锚点，最多 2000 条，超出大小限制时先筛选。导出的 HTML 为静态文件，媒体列仅显示路径，无后台服务、账号或远程发布。导出的数据文件请妥善保管。
+- 本机模板保存在当前扩展的本地存储中，保存内容包括 HTML、字段映射、正则和目录定义。模板 JSON 不附带采集行和筛选值。更换扩展或清理数据前请导出备份。支持原版包含 `pagehtml`、`placeholders`、`directorys` 的 JSON，后两项可为 JSON 字符串。旧列名不能自动匹配时可手动重新选择。
+- 支持常见文本和表格标签，允许 class、id、title、aria-label。文本绑定到无子元素的标签，旧 innerHTML 绑定按纯文本显示。只支持标签、类名、ID、后代与子元素选择器。链接仅允许完整 HTTP(S) 地址，并须绑定在 a 元素上。脚本、事件属性、内嵌资源及自定义样式不受支持。
+
+### 任务与会话
+
 
 保留 11 种网页节点。完整编辑器增加 **新建 Telegram 任务** 和 **Telegram 消息** 节点。前者创建独立任务，后者可放入已有网页流程，例如在根级依次采集网页和一个已授权群组。纯 Telegram 任务无需绑定网页，也不会启动任务浏览器。桌面和移动端界面自动化不在此版本范围内。
 
@@ -29,7 +56,7 @@ npm.cmd run telegram:login
 5. 从 **采集数据管理** 查看结果，可搜索、编辑、导出、分析单次结果或预览支持的本地图片、音频和视频。**合并查看同一任务** 将最多 100 批、合计 48 MiB 的数据按时间汇总，保留原批次编号。合并视图仅供查询和导出，返回单次结果后可编辑。网页和 Telegram 分别写入独立行，不把消息内容自动提交给网页。
 6. 退出本地 Telegram 账号可运行 `npm.cmd run telegram:logout`。应用配置、数据库密钥和会话存放于用户目录 .yunmi-native/telegram，须保护整个目录。关闭任务或注销不会删除已保存的结果及下载目录。异常退出后仅在确认已无云觅登录或执行进程时移除残留的 in-use.lock。
 
-增量模式首次只读取最近的指定窗口。再运行时按消息 ID 补采新增消息，若新增量超出上限，继续运行可补完未读区间。变更账号、会话、关键词、类型或日期会重新建立起点。编辑旧消息不会触发重新采集。关闭增量可重采最近窗口，包括补下载附件。每个节点的进度按任务单独保存，写入结果成功后才更新。中断可能导致重读。导入或导出任务时移除专用浏览器引用和 Telegram 账号、会话绑定。手动设置的网页 Cookie 仍可能包含敏感内容。
+未启用历史回采时，增量模式首次只读取最近的指定窗口。再运行时按消息 ID 补采新增消息，若新增量超出上限，继续运行可补完未读区间。变更账号、会话、关键词、类型或日期会重新建立起点。编辑旧消息不会触发重新采集。关闭增量可重采最近窗口，包括补下载附件。每个节点的进度按任务单独保存，写入结果成功后才更新。中断可能导致重读。导入或导出任务时移除专用浏览器引用和 Telegram 账号、会话绑定。手动设置的网页 Cookie 仍可能包含敏感内容。
 
 测试使用本机 Chromium、真实 TDLib 的未登录初始化和模拟的授权消息响应。实际登录需用户在本机完成，账号权限、网络、消息种类与 Telegram 客户端条款需在生产部署前复核。浏览器代理设置只适用于网页。
 
@@ -67,10 +94,10 @@ Restart Chrome if it was already open. The native host only accepts the register
 ## Compatibility boundaries
 
 - Existing JSON task structures are retained. The native runner validates imported workflows and refuses unknown node types instead of silently skipping them.
-- The original `CheckData` callback in `src/main.js` always returned `false`; this migration preserves that behavior. It is not a real duplicate-detection service.
+- The local `CheckData` branch now tests repeated rows within the current run. Review existing branch actions before running older tasks.
 - The old `Slice` checkbox is retained in task JSON, but the original `src/run.js` did not implement parallel execution for it either.
 - Legacy custom User-Agent values are retained in task JSON but intentionally not applied; a warning is returned. The extension uses standard Chrome identity and does not copy Electron fingerprint overrides.
-- The original preload monkey-patched MediaSource and recorded MSE buffers to reconstruct streaming media. That stream interception is intentionally not reproduced. Public direct media URLs and browser-permitted canvas image extraction are supported; DRM/protected/blob streams are not captured.
+- Direct media, ordinary Blob URLs and browser-permitted canvas extraction are supported. See Authorized MSE collection below for the opt-in clear-media path. Protected content remains excluded.
 - Browser-native dialogs, OS file paths, arbitrary JavaScript injection through EditAction, profile-wide cookie extraction, and Electron DevTools APIs are not copied. Cookie reads are explicit and scoped to the current authorized tab; EditAction blocks event-handler and javascript: attributes.
 - The original runtime's `Slice` property is data-only. Cross-origin iframe selection, browser extensions pages, and restricted schemes remain subject to Chrome's security boundaries.
 - Windows native-host registration and the installed extension workflow need target-machine acceptance testing. Linux and Windows CI exercise Chromium, the React editor, task execution, native protocol, and the Windows `.cmd`/registry launcher. The full extension-to-native-host registry test is skipped in headless Linux because that runner does not expose the user-level host registry. Windows CI validates the launcher and registry entry, but the final installed Chrome extension still needs a smoke test on the target Windows machine. Passing CI does not prove every public website works.
