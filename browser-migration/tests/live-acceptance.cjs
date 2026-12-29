@@ -15,7 +15,7 @@ async function main(){
   await adapter.start({headless:true,channel:'chrome'})
   console.log('browser-version='+adapter.browser.version())
   async function check(spec,reload=false){
-   const row={name:reload?'refresh-delayed-quotes':spec.name,url:spec.url,expected:spec.expected}
+   const row={name:reload?'refresh-'+spec.name:spec.name,url:spec.url,expected:spec.expected}
    report.push(row)
    const start=Date.now()
    try{
@@ -28,7 +28,7 @@ async function main(){
      await adapter.page.evaluate(()=>{
       window.scrollTrace=[]
       window.addEventListener('scroll',()=>{
-       if(window.scrollTrace.length<30)window.scrollTrace.push([Math.round(scrollY),document.scrollingElement.scrollHeight])
+       if(window.scrollTrace.length<30)window.scrollTrace.push([Math.round(performance.now()),Math.round(scrollY),document.scrollingElement.scrollHeight])
       },{passive:true})
      })
     }
@@ -50,10 +50,14 @@ async function main(){
   if(report[2].status==='PASS')await check(cases[2],true)
   await check({...cases[0],name:'books-two-pages',expected:40,
       pagination:{xpath:'//li[@class="next"]/a',maxPages:2,timeout:15}})
-  await check({...cases[1],name:'scroll-quotes',url:'https://quotes.toscrape.com/scroll',expected:30,
-      pagination:{mode:'scroll',distance:'bottom',containerXPath:'',keyAttribute:'',maxPages:3,timeout:15}})
-  assert.deepEqual(report.at(-1).scrollBatches,[10,10,10])
-  assert.ok(report.length===6&&report.every(r=>r.status==='PASS'),'Live test did not satisfy expected counts; inspect report')
+  const scroll={...cases[1],name:'scroll-quotes',url:'https://quotes.toscrape.com/scroll',expected:30,
+      pagination:{mode:'scroll',distance:'bottom',containerXPath:'',keyAttribute:'',maxPages:3,timeout:15}}
+  // Repeat with warm caches. Animation and network timings can be different.
+  for(const name of ['scroll-quotes','repeat-scroll-quotes']){
+   await check({...scroll,name})
+   assert.deepEqual(report.at(-1).scrollBatches,[10,10,10])
+  }
+  assert.ok(report.length===7&&report.every(r=>r.status==='PASS'),'Live test did not satisfy expected counts; inspect report')
  }finally{await adapter.close()}
 }
 main().catch(e=>{console.error(e);fs.writeFileSync('live-migration-results.json',JSON.stringify(report,null,2));process.exitCode=1})

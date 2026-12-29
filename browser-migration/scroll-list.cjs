@@ -11,8 +11,8 @@ function validateScroll(config) {
 
 // Re-evaluate the actual row paths after every scroll. Virtual lists can
 // rebind an existing DOM node to an entirely different record.
-async function snapshot(page,list,keyAttribute) {
-    const rows=await page.evaluate(({list,keyAttribute})=>{
+async function snapshot(page,list,{keyAttribute,containerXPath}) {
+    const {rows,bottom}=await page.evaluate(({list,keyAttribute,xpath})=>{
         const dom=YunmiDOM.create()
         const nodes=new Set()
         for (const xpath of list) {
@@ -52,10 +52,12 @@ async function snapshot(page,list,keyAttribute) {
             occurrences.set(key,occurrence)
             records.push({path:path(node),key,occurrence,content:keyAttribute?content:null})
         }
-        return records
-    },{list,keyAttribute})
+        const scroller=xpath?dom.getNodes(xpath)[0]:document.scrollingElement
+        const bottom=scroller ? scroller.scrollHeight-scroller.clientHeight : null
+        return {rows:records,bottom}
+    },{list,keyAttribute,xpath:containerXPath.trim()})
     const signature=createHash('sha256').update(JSON.stringify(rows)).digest('hex')
-    return {signature,rows}
+    return {signature,rows,bottom}
 }
 
 async function move(page,{containerXPath,distance}) {
@@ -115,14 +117,18 @@ async function settleRows(page,list,config,current,signal,canContinue) {
     while (Date.now()<end) {
         await page.waitForTimeout(150)
         check(signal)
-        const next=await snapshot(page,list,config.keyAttribute)
+        const next=await snapshot(page,list,config)
         if (!next.rows.length || next.signature===current.signature) {
             candidate=null
             if (canContinue && next.rows.length && Date.now()>=early) return next
             continue
         }
-        if (next.signature===candidate) return next
-        candidate=next.signature
+        // The rows may already be in place while a loading indicator is
+        // shrinking. Scrolling before it settles lets the browser clamp the
+        // offset to each new bottom and repeatedly fire the site's handler.
+        if (next.bottom!==null && next.signature===candidate?.signature && next.bottom===candidate.bottom)
+            return next
+        candidate=next
     }
     if (candidate) throw Error('滚动后列表仍在变化，请延长等待时间')
     return null
@@ -133,7 +139,7 @@ async function* scrollList(adapter,list,config,signal,onPage) {
     const seen=new Map()
     check(signal)
     if (!(await adapter.xpaths(list)).length) return
-    let current=await snapshot(page,list,config.keyAttribute)
+    let current=await snapshot(page,list,config)
     for (let round=1;current;round++) {
         check(signal)
         const added=[]

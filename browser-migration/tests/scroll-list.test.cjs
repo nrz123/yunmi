@@ -95,3 +95,24 @@ test('new rows above a tall footer do not trigger a cascade of scroll events',{t
         return [style.overflowAnchor,style.getPropertyPriority('overflow-anchor')]
     }),['auto','important'])
 })
+test('waits for a shrinking loading indicator before scrolling to the next bottom',{timeout:30000},async t=>{
+    const a=await fixture(t,`<!doctype html>
+      <style>article{height:200px}footer{height:0}</style>
+      <main><article>1</article><article>2</article></main><footer></footer>
+      <script>
+      let n=2
+      window.earlyMoves=0
+      window.onscroll=()=>{
+        if(scrollY+innerHeight<document.body.scrollHeight-5 || n>=12)return
+        const footer=document.querySelector('footer')
+        if(footer.offsetHeight)window.earlyMoves++
+        n+=2
+        document.querySelector('main').insertAdjacentHTML('beforeend',
+          '<article>'+(n-1)+'</article><article>'+n+'</article>')
+        if(n===4)footer.animate([{height:'240px'},{height:'0px'}],600)
+      }
+      </script>`)
+    const rows=await run([step({maxPages:3,timeout:4})],a)
+    assert.equal(await a.page.evaluate(()=>window.earlyMoves),0)
+    assert.deepEqual(rows.map(row=>row[0].value),['1','2','3','4','5','6'])
+})
