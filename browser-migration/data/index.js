@@ -1,3 +1,5 @@
+import {combinedHistory} from './history.cjs'
+import {showMedia} from './preview.js'
 import nativeClient from '../extension/native-client.js'
 import {columns,indexRow,fieldIndex,createFilter,matrix,csv} from './table-model.cjs'
 import {readResultBytes} from './result-reader.cjs'
@@ -13,12 +15,15 @@ function button(text,fn){const b=el('button',text);b.type='button';b.onclick=fn;
 const emptyRows=[],filter=createFilter()
 function filtered(){return filter(state.result?.rows||emptyRows,state.cols,$('search').value,$('field').value)}
 function updateButtons(){
- const has=!!state.result
+ const has=!!state.result,combined=!!state.result?.batches
  for(const input of document.querySelectorAll('#tbody input,#tbody button,#editSave'))input.disabled=state.busy
  for(const id of ['refresh','csv','xlsx','json','delete','deleteResult','prev','next','selectPage','search','field','scope'])$(id).disabled=state.busy||!has
- $('delete').disabled=state.busy||!state.selected.size
- $('analyze').disabled=state.busy||!has
- $('openMedia').disabled=state.busy||!has||!state.hasMedia
+ $('combine').disabled=state.busy||!state.result?.taskId
+ $('combine').textContent=combined?'返回单次采集结果':'合并查看同一任务'
+ $('delete').disabled=state.busy||combined||!state.selected.size
+ if(combined)for(const id of ['deleteResult','selectPage'])$(id).disabled=true
+ $('analyze').disabled=state.busy||!has||combined
+ $('openMedia').disabled=state.busy||!has||!state.hasMedia||combined
  $('historyPrev').disabled=state.busy||state.historyOffset===0
  $('historyNext').disabled=state.busy||state.historyOffset+historySize>=state.historyTotal
  $('reload').disabled=state.busy
@@ -49,13 +54,27 @@ async function load(id){
  if(r.id!==id||!Array.isArray(r.rows)||r.rows.some(row=>!Array.isArray(row)))throw Error('采集结果格式错误')
  const hash=await crypto.subtle.digest('SHA-256',raw)
  state.revision=Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('')
+ display(r)
+ if(Array.from($('history').options).some(o=>o.value===id))$('history').value=id
+ status('已读取 '+r.rows.length+' 条完整数据')
+}
+function display(r){
  state.result=r;state.hasMedia=r.rows.some(row=>row.some(f=>f.asset));state.cols=columns(r.rows);state.selected.clear();state.page=0
  $('search').value='';$('field').replaceChildren(new Option('所有字段',''))
  for(const c of state.cols)$('field').add(new Option(c.label,c.id))
- $('resultInfo').textContent=(r.taskName||'采集结果')+' · '+r.rows.length+' 条 · '+new Date(r.createdAt).toLocaleString()+' · '+id
+ $('resultInfo').textContent=(r.taskName||'采集结果')+' · '+r.rows.length+' 条 · '+
+  (r.batches ? r.batches.length+' 个批次（只读）' : new Date(r.createdAt).toLocaleString()+' · '+r.id)
  $('media').textContent=r.downloadDir?'媒体目录：'+r.downloadDir:''
- if(Array.from($('history').options).some(o=>o.value===id))$('history').value=id
- render();status('已读取 '+r.rows.length+' 条完整数据')
+ render()
+}
+async function combine(){
+ const current=state.result
+ const merged=await combinedHistory(native,current.taskId,(_,count)=>status('正在合并，已读取 '+count+' 条数据'))
+ state.singleId=current.id||state.singleId
+ state.revision=null
+ $('history').value=''
+ display(merged)
+ status('已合并 '+merged.batches.length+' 个批次，可搜索和导出。编辑、删除、分析或预览媒体请返回单次结果。')
 }
 function updatePagination(){
  const rows=filtered(),pages=Math.max(1,Math.ceil(rows.length/size))
@@ -71,7 +90,7 @@ function render(){
  const head=el('tr');head.append(el('th','选择'),el('th','序号'));for(const c of state.cols)head.append(el('th',c.label))
  $('thead').replaceChildren(head);$('tbody').replaceChildren()
  for(const {row,index} of visible){
-  const tr=el('tr'),td=el('td'),check=el('input');check.type='checkbox';check.checked=state.selected.has(index);check.setAttribute('aria-label','选择第 '+(index+1)+' 行')
+  const tr=el('tr'),td=el('td'),check=el('input');check.type='checkbox';check.hidden=!!state.result.batches;check.checked=state.selected.has(index);check.setAttribute('aria-label','选择第 '+(index+1)+' 行')
   check.onchange=()=>{check.checked?state.selected.add(index):state.selected.delete(index);render()}
   td.append(check);tr.append(td,el('td',index+1))
   const lookup=indexRow(row)
@@ -79,8 +98,16 @@ function render(){
    const f=fieldIndex(row,col,lookup),value=f<0?'':String(row[f].value??''),cellTd=el('td')
    const text=el('div',value||'');text.className='cell';text.title=value.slice(0,1000);cellTd.append(text)
    if(f>=0&&row[f].asset){cellTd.append(el('small','已保存媒体'+(row[f].mediaMethod==='mse'?' · MSE 合并':'')+(row[f].mediaBytes?' · '+Math.round(row[f].mediaBytes/1024)+' KB':'')))}
-   if(f>=0&&row[f].mediaError){const error=el('small','视频采集失败：'+row[f].mediaError);error.className='error';cellTd.append(error)}
-   if(f>=0){const edit=button('编辑',()=>openEdit(index,f,col.label));edit.className='cell-edit';edit.setAttribute('aria-label','编辑第 '+(index+1)+' 行 '+col.label);cellTd.append(edit)}
+   if(f>=0&&row[f].asset&&!state.result.batches&&/\.(png|gif|jpe?g|webp|mp4|webm|mov|ogv|mp3|m4a|ogg|wav)$/i.test(value)){
+    const preview=button('预览媒体',()=>action(async()=>{
+     status('正在读取本地媒体…')
+     await showMedia(state.result.id,index,f,value)
+     status('已读取本地媒体')
+    }))
+    preview.className='cell-edit';cellTd.append(preview)
+   }
+   if(f>=0&&row[f].mediaError){const error=el('small','媒体保存失败：'+row[f].mediaError);error.className='error';cellTd.append(error)}
+   if(f>=0&&!state.result.batches){const edit=button('编辑',()=>openEdit(index,f,col.label));edit.className='cell-edit';edit.setAttribute('aria-label','编辑第 '+(index+1)+' 行 '+col.label);cellTd.append(edit)}
    tr.append(cellTd)
   }
   $('tbody').append(tr)
@@ -102,13 +129,14 @@ async function mutate(operation,args){
 }
 function download(blob,name){const url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000)}
 function exportRows(){return $('scope').value==='filtered'?filtered().map(x=>x.row):state.result.rows}
-function filename(ext){return 'yunmi-'+state.result.id+'.'+ext}
+function filename(ext){return 'yunmi-'+(state.result.id||state.result.taskId+'-history')+'.'+ext}
 $('analyze').onclick=()=>{if(state.result)chrome.tabs.create({url:chrome.runtime.getURL('analysis.html')+'?id='+encodeURIComponent(state.result.id)}).catch(e=>status(e.message,true))}
 $('reload').onclick=()=>action(history)
 $('historyPrev').onclick=()=>action(async()=>{state.historyOffset=Math.max(0,state.historyOffset-historySize);await history()})
 $('historyNext').onclick=()=>action(async()=>{state.historyOffset+=historySize;await history()})
 $('history').onchange=()=>{const id=$('history').value;if(id)action(()=>load(id))}
-$('refresh').onclick=()=>action(()=>load(state.result.id))
+$('combine').onclick=()=>action(()=>state.result.batches?load(state.singleId):combine())
+$('refresh').onclick=()=>action(()=>state.result.batches?combine():load(state.result.id))
 $('search').oninput=$('field').onchange=()=>{state.page=0;state.selected.clear();render()}
 $('prev').onclick=()=>{state.page--;render()}
 $('next').onclick=()=>{state.page++;render()}

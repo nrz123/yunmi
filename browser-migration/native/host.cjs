@@ -6,6 +6,9 @@ const crypto=require('node:crypto')
 const {randomUUID}=require('node:crypto')
 const {makeTask}=require('../extension/task-builder.js')
 const profiles=require('./profiles.cjs')
+const telegram=require('../telegram/schema.cjs')
+const {withSession}=require('../telegram/session.cjs')
+const {listChats,collect}=require('../telegram/history.cjs')
 const root=process.env.YUNMI_NATIVE_DATA||path.join(os.homedir(),'.yunmi-native')
 const MAX=256*1024
 const idOk=id=>typeof id==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)
@@ -45,6 +48,7 @@ async function storeAssets(rows,taskId){
     let count=0
     for(const row of rows)for(const field of row){
         if(field.asset)count++
+        if(field.source==='telegram')continue
         const match=typeof field.value==='string'&&field.value.match(/^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/)
         if(!match)continue
         const ext=match[1]==='jpeg'?'jpg':match[1]
@@ -64,7 +68,21 @@ async function dispatch(m,{signal,onProgress,abort}={}){
     if(!m||typeof m!=='object')throw new Error('INVALID_MESSAGE')
     if(['analysisList','analysisLoad','analysisSave','analysisDelete','analysisColumns','analysisGraph'].includes(m.type))return require('./analysis.cjs').analysis(root,m,{signal})
     switch(m.type){
-        case 'ping':return {version:'0.4.1'}
+        case 'ping':return {version:require('../package.json').version}
+        case 'telegramChats':
+        case 'telegramPreview':{
+            if(m.type==='telegramPreview')telegram.validate(m.step)
+            const bounded=AbortSignal.timeout(60000)
+            const requestSignal=signal?AbortSignal.any([signal,bounded]):bounded
+            return withSession(root,async session=>{
+                if(m.type==='telegramChats')return listChats(session,m)
+                const {rows,scanned}=await collect(session,m.step,{signal:requestSignal,preview:true})
+                return {scanned,...summary(rows)}
+            },{signal:requestSignal}).catch(e=>{
+                if(bounded.aborted)throw Error('Telegram 预览或会话列表请求超时')
+                throw e
+            })
+        }
         case 'profileList':return {profiles:await profiles.listProfiles(root)}
         case 'profileCreate':return {profile:await profiles.createProfile(root,m.name)}
         case 'profileOpen':return profiles.openProfile(root,m,{signal,onProgress})
@@ -76,7 +94,7 @@ async function dispatch(m,{signal,onProgress,abort}={}){
         }
         case 'saveWorkflow':{
             const task=parseTask(m.task)
-            const allowed=new Set(['NavigateAction','CookieAction','EnterTextAction','ClickAction','ExtractDataAction','LoopAction','BranchAction','WaitAction','EditAction','PageAction','QuitAction'])
+            const allowed=new Set(['NavigateAction','CookieAction','EnterTextAction','ClickAction','ExtractDataAction','LoopAction','BranchAction','WaitAction','EditAction','PageAction','QuitAction','TelegramAction'])
             let count=0;const keys=new Set()
             function validate(steps,depth=0){
                 if(!Array.isArray(steps)||depth>32)throw Error('INVALID_WORKFLOW')
@@ -84,6 +102,7 @@ async function dispatch(m,{signal,onProgress,abort}={}){
                     if(!step||!allowed.has(step.nodeName)||++count>500||typeof step.key!=='string'||keys.has(step.key))throw Error('INVALID_NODE')
                     keys.add(step.key)
                     if(step.List!=null&&!Array.isArray(step.List))throw Error('INVALID_LIST')
+                    if(step.nodeName==='TelegramAction')telegram.validate(step,false)
                     if(step.nodeName==='NavigateAction')for(const item of step.List||[])if(item?.value)validateUrl(item.value)
                     if(step.steps!=null)validate(step.steps,depth+1)
                 }
@@ -134,6 +153,7 @@ async function dispatch(m,{signal,onProgress,abort}={}){
             const target=filename(m.id,'-task')
             // Only delete the task definition. Historical results and media remain.
             await fs.unlink(target)
+            await fs.rm(filename(m.id,'-telegram'),{force:true})
             return {id:m.id,deleted:true}
         }
         case 'load':{
@@ -141,36 +161,16 @@ async function dispatch(m,{signal,onProgress,abort}={}){
             return {id:task.id,name:task.name,task:task.step}
         }
         case 'run':{
-            const {ChromeAdapter}=require('../chrome-adapter.cjs')
-            const {run}=require('../run-task.cjs')
             const saved=await read(m.id,'-task')
-            const task=parseTask(saved.step)
-            if(!task||!Array.isArray(task.steps))throw new Error('INVALID_WORKFLOW')
-            profiles.validateProfileWorkflow(task)
-            if(task.profileId&&m.confirmProfileId!==task.profileId)throw Error('请在完整编辑器中明确确认使用专用会话')
-            const adapter=new ChromeAdapter()
-            let lease=null
             const controller=signal?null:new AbortController()
-            const runSignal=signal||controller.signal
-            const timeout=setTimeout(()=>abort?.('TASK_TIMEOUT'),15*60*1000)
+            const timeout=setTimeout(()=>abort?abort('TASK_TIMEOUT'):controller?.abort(),15*60*1000)
             try{
-                if(task.profileId)lease=await profiles.acquireProfile(root,task.profileId)
-                const downloadDir=path.join(os.homedir(),'Downloads','Yunmi',saved.id)
-                await adapter.start({headless:Boolean(task.headless)||process.env.CI==='true',channel:process.env.YUNMI_NATIVE_CHANNEL??'chrome',proxy:task.proxy,mseOrigin:task.mseOrigin,profileDir:lease?.profileDir})
-                adapter.assetDir=downloadDir
-                adapter.assetPrefix=path.relative(os.homedir(),downloadDir).split(path.sep).join('/')
-                if(runSignal.aborted)throw new Error('TASK_CANCELLED')
-                const closeOnAbort=()=>adapter.close().catch(()=>{})
-                runSignal.addEventListener('abort',closeOnAbort,{once:true})
-                const rows=await run(task.steps,adapter,'',[],{signal:runSignal,maxIterations:10000,checkData:async()=>false,onProgress,persistentSession:Boolean(lease)})
-                if(runSignal.aborted)throw new Error('TASK_CANCELLED')
-                const assetCount=await storeAssets(rows,saved.id)
-                if(Buffer.byteLength(JSON.stringify(rows))>20*1024*1024)throw new Error('RESULT_TOO_LARGE')
-                const warnings=task.userAgent?['CUSTOM_USER_AGENT_IGNORED']:[]
-                const result={id:randomUUID(),taskId:saved.id,taskName:saved.name,createdAt:new Date().toISOString(),rows,assetCount,downloadDir,warnings}
-                await write(result.id,'-result',result)
-                return {resultId:result.id,assetCount,downloadDir,warnings,...summary(rows)}
-            }finally{clearTimeout(timeout);try{await adapter.close()}finally{await lease?.release()}}
+                const result=await require("./run-workflow.cjs").runWorkflow(saved,parseTask(saved.step),m,{
+                    root,signal:signal||controller.signal,onProgress,read,write,storeAssets
+                })
+                const {id:resultId,assetCount,downloadDir,warnings,telegramScanned,rows}=result
+                return {resultId,assetCount,downloadDir,warnings,telegramScanned,...summary(rows)}
+            }finally{clearTimeout(timeout)}
         }
         case 'listResults':{
             if(m.taskId!=null&&!idOk(m.taskId))throw Error('INVALID_ID')
@@ -259,6 +259,11 @@ async function dispatch(m,{signal,onProgress,abort}={}){
                 await write(m.id,'-result',result)
                 return {revision:crypto.createHash('sha256').update(body).digest('hex'),count:result.rows.length,updatedAt:result.updatedAt}
             }finally{await handle.close();await fs.rm(lock,{force:true})}
+        }
+        case 'previewMedia':{
+            const result=await read(m.id,'-result')
+            if(!idOk(result.taskId))throw Error('INVALID_ID')
+            return require('./media-preview.cjs').previewMedia(os.homedir(),result,m,{signal,onProgress})
         }
         case 'openMediaFolder':{
             const result=await read(m.id,'-result')
@@ -351,5 +356,5 @@ async function main(){
         if(!controller.signal.aborted||controller.signal.reason?.message==='TASK_TIMEOUT')await send({ok:false,error:String(controller.signal.reason?.message||error.message||error).slice(0,500)}).catch(()=>{})
     }
 }
-main().then(()=>process.exit(0),error=>{process.stderr.write(String(error.message||error)+'\n');process.exit(1)})
-module.exports={dispatch,readMessage,send}
+if(require.main===module)main().then(()=>process.exit(0),error=>{process.stderr.write(String(error.message||error)+'\n');process.exit(1)})
+module.exports={dispatch,readMessage,send,storeAssets}

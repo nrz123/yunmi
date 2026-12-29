@@ -42,7 +42,7 @@ test('Windows native host registration and .cmd launcher round trip',{skip:proce
         child.stdin.write(Buffer.concat([header,body]))
         await done
         assert.equal(messages.at(-1)?.ok,true,JSON.stringify(messages))
-        assert.equal(messages.at(-1)?.version,'0.4.0')
+        assert.equal(messages.at(-1)?.version,require('../package.json').version)
     }finally{
         if(child&&!child.killed)child.kill()
         spawnSync('reg.exe',['DELETE',registry,'/f'],{stdio:'ignore'})

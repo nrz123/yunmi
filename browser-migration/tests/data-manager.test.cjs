@@ -97,6 +97,20 @@ test('real browser data manager reads historical result, filters, edits, deletes
   const lock=file+'.lock';await fs.writeFile(lock,'')
   try{assert.equal((await send(root,{type:'deleteResult',id,revision:rev})).error,'RESULT_BUSY')}
   finally{await fs.unlink(lock)}
+  await page.locator('#combine').click()
+  await page.waitForFunction(()=>document.querySelector('#status').textContent.startsWith('已合并 2 个批次'))
+  assert.ok(await page.locator('#deleteResult').isDisabled())
+  assert.equal(await page.locator('.cell-edit').count(),0)
+  await page.locator('#search').fill('Alpha')
+  assert.equal(await page.locator('#tbody tr').count(),1)
+  await page.locator("#scope").selectOption("all")
+  const [merged]=await Promise.all([page.waitForEvent('download'),page.locator('#json').click()])
+  const mergedData=JSON.parse(await fs.readFile(await merged.path(),'utf8'))
+  assert.equal(mergedData.rows.length,26)
+  assert.equal(mergedData.rows[0][1].value,id)
+  assert.equal(mergedData.batches.length,2)
+  await page.locator('#combine').click()
+  await page.waitForFunction(()=>document.querySelector('#status').textContent==='已读取 26 条完整数据')
   // Cancel does not modify the result. Confirm deletes the entire batch even
   // with a filter active and leaves the other batch and task untouched.
   page.removeAllListeners('dialog')

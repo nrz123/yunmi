@@ -6,7 +6,7 @@
 | preload.js | DOM XPath, grouping, highlighting, extraction, allowed edit, fill; standard browser security retained |
 | run.js | All eleven node types, bounded run, popup, recursion, cookies, progress and stop; not strict semantic equivalence for all edge cases |
 | task.js, taskPage.js, data.js | Local task create/load/save/rename/copy/delete/search/paged list/import/export and run in editor; result history by task; old Electron IndexedDB is separate, not automatically imported |
-| dataShow.js | Complete per-run data table, search/filter, edit/delete, Excel/CSV/JSON, media path shown; combined per-task history view and clickable local media preview not yet ported |
+| dataShow.js | Complete per-run data table, search/filter, edit/delete, Excel/CSV/JSON, media path shown; combined read-only per-task history with export and inline local media preview added in 0.4.2 |
 | login.js, cloud.js, manage.js, cloudDataShow.js | Not ported; requires authenticated API client and actual server/worker integration |
 | dataAnalysis.js, createAnalysis.js, showAnalysis.js, model.js | Local graph templates, field groups, regex, SVG relation visualization and persistence implemented in 0.3.20; cloud sources and full-graph layout remain pending |
 | webList.js, addWeb.js, createWeb.js, webPage.js, dataSelect.js | Not ported: HTML templates, placeholders, directory/filter configuration, publishing/querying |
@@ -17,3 +17,6 @@ No browser fingerprint overrides, unrestricted script injection, protected strea
 Source comparison is not proof of parity. Tests cover local fixtures and demo sites, not every website. Full original cloud deployment needs a configured test server, MySQL and worker; no credentials or deployment target were supplied. Preserve original main and separate cloud/server repos.
 
 0.3.22: optional dedicated persistent Chrome profiles for normal manual login and subsequent task execution; regular-tab visual editor remains separate. Live-site login compatibility is not confirmed.
+
+
+0.4.2: TelegramAction extends the existing interpreter. Pure Telegram workflows skip Chrome. Mixed workflows keep the web and Telegram rows separate. Task export/import clears local profile and Telegram bindings. TDLib is optional, and authorization runs in the local terminal. No desktop or mobile UI driver was added. The Windows launcher test checks the current package version.

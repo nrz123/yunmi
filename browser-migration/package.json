@@ -1,11 +1,13 @@
 {
   "name": "yunmi-browser-migration",
   "private": true,
-  "version": "0.3.22",
+  "version": "0.4.2",
   "scripts": {
     "test": "node --test tests/*.test.cjs",
     "register-native": "node native/register.cjs",
-    "build:editor": "node build-editor.cjs"
+    "build:editor": "node build-editor.cjs",
+    "telegram:login": "node telegram/login.cjs",
+    "telegram:logout": "node telegram/login.cjs --logout"
   },
   "dependencies": {
     "playwright": "1.56.1",
@@ -19,5 +21,9 @@
   },
   "devDependencies": {
     "esbuild": "0.25.12"
+  },
+  "optionalDependencies": {
+    "tdl": "8.1.0",
+    "prebuilt-tdlib": "0.1008073.0"
   }
 }

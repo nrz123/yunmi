@@ -1,9 +1,10 @@
-export const labels={NavigateAction:'打开网页',CookieAction:'会话列表',EnterTextAction:'输入文本',ClickAction:'点击元素',ExtractDataAction:'提取数据',LoopAction:'元素列表',BranchAction:'条件判断',WaitAction:'延时等待',EditAction:'编辑元素',PageAction:'操作页面',QuitAction:'结束流程'}
+import {defaults,validate,unbind} from '../telegram/schema.cjs'
+export const labels={NavigateAction:'打开网页',CookieAction:'会话列表',EnterTextAction:'输入文本',ClickAction:'点击元素',ExtractDataAction:'提取数据',LoopAction:'元素列表',BranchAction:'条件判断',WaitAction:'延时等待',EditAction:'编辑元素',PageAction:'操作页面',QuitAction:'结束流程',TelegramAction:'Telegram 消息'}
 export const groups=new Set(['NavigateAction','CookieAction','EnterTextAction','LoopAction','BranchAction','WaitAction'])
 export const key=()=>crypto.randomUUID()
 export function newNode(type,extra={}){
  if(!labels[type])throw Error('未知节点')
- return {nodeName:type,key:key(),List:[],...(groups.has(type)?{steps:[]}:{}),...(type==='WaitAction'?{LoopTime:1,WaitSeconds:0}:type==='PageAction'?{Type:'Scroll'}:type==='QuitAction'?{Type:'Break'}:{}),...extra}
+ return {nodeName:type,key:key(),List:[],...(type==='TelegramAction'?defaults():{}),...(groups.has(type)?{steps:[]}:{}),...(type==='WaitAction'?{LoopTime:1,WaitSeconds:0}:type==='PageAction'?{Type:'Scroll'}:type==='QuitAction'?{Type:'Break'}:{}),...extra}
 }
 export function find(root,id,parent=null){
  if(root.key===id)return {node:root,parent}
@@ -64,6 +65,12 @@ export function normalize(raw){
  if(!root||!Array.isArray(root.steps))throw Error('无效任务格式')
  const seen=new Set()
  function visit(nodes,depth=0){if(depth>32||!Array.isArray(nodes))throw Error('任务结构不合法')
- for(const n of nodes){if(!labels[n.nodeName])throw Error('未知节点 '+n.nodeName);n.key??=key();if(seen.has(n.key))throw Error('重复节点 key');seen.add(n.key);n.List??=[];if(groups.has(n.nodeName))n.steps??=[];if(n.steps)visit(n.steps,depth+1)}}
+ for(const n of nodes){if(!labels[n.nodeName])throw Error('未知节点 '+n.nodeName);n.key??=key();if(seen.has(n.key))throw Error('重复节点 key');seen.add(n.key);n.List??=[];if(n.nodeName==='TelegramAction')validate(n,false);if(groups.has(n.nodeName))n.steps??=[];if(n.steps)visit(n.steps,depth+1)}}
  visit(root.steps);return root
+}
+
+export function portable(task) {
+ const copy=structuredClone(task)
+ delete copy.profileId
+ return unbind(copy)
 }

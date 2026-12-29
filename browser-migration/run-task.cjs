@@ -67,6 +67,16 @@ class Workflow {
     async action(step,state){
         const a=this.adapter,xpath=()=>state.scope+(step.XPath||'')
         switch(step.nodeName){
+            case 'TelegramAction': {
+                if (!this.options.telegram) throw Error('请通过云觅完整编辑器确认 Telegram 会话后运行')
+                this.flush()
+                const rows = await this.options.telegram(step)
+                for (const row of rows) {
+                    this.check()
+                    this.rows.push(row)
+                }
+                break
+            }
             case 'NavigateAction':
                 return this.each(step,state,async item=>{
                     const navigate=async()=>{

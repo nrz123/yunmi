@@ -4,3 +4,13 @@
 .navigation select[aria-label="目标网页"]{max-width:100%;min-width:120px;flex:0 1 220px}
 
 .preview-mode{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:4px 10px}.preview-mode small{color:#667085}
+.telegram-settings{display:grid;gap:12px;margin:12px auto;max-width:820px;overflow-wrap:anywhere}
+.telegram-settings>*{min-width:0}.telegram-settings select,.telegram-settings input[type=date]{padding:6px;background:white;border:1px solid #b6c4d6;border-radius:6px}
+.telegram-settings select[aria-label="选择 Telegram 会话"]{display:block;width:100%;max-width:100%;margin-top:6px}
+.telegram-settings p{margin:0;color:#465870}.telegram-settings code{user-select:all}
+.telegram-settings fieldset{padding:10px;border:1px solid #dce4ef;border-radius:6px}
+.telegram-settings legend{margin:0;font-size:14px;font-weight:600;border:0;width:auto}
+.telegram-settings fieldset label{margin:4px 12px 4px 0}
+.telegram-sample dl{padding:8px;background:#f5f7fb;border-radius:6px}
+.telegram-sample dl>div{display:grid;grid-template-columns:110px minmax(0,1fr);gap:8px}
+.telegram-sample dt{color:#536782}.telegram-sample dd{margin:0;white-space:pre-wrap}

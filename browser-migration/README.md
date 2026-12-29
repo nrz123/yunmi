@@ -2,6 +2,37 @@
 
 This branch replaces Electron's embedded WebContentsView and IPC bridge with a Chrome extension UI plus a local Native Messaging runner. The original Electron application and its `src/browser.js` task JSON remain unchanged on the main branch. The extension is not an iframe browser: it controls the user's real Chrome tab for element selection/preview and launches a separate, isolated Chrome context for task execution (visible by default; optional headless mode).
 
+## 0.4.2 · 网页与 Telegram
+
+保留 11 种网页节点。完整编辑器增加 **新建 Telegram 任务** 和 **Telegram 消息** 节点。前者创建独立任务，后者可放入已有网页流程，例如在根级依次采集网页和一个已授权群组。纯 Telegram 任务无需绑定网页，也不会启动任务浏览器。桌面和移动端界面自动化不在此版本范围内。
+
+### Windows 更新与首次登录
+
+在仓库根目录使用 PowerShell。已有用户如果扩展 ID、仓库路径和 Node 路径都没变，可以保留原生服务注册。
+建议使用 Node 22 和 64 位 Windows。更新后在 chrome://extensions 重新加载插件，并重新打开编辑器。
+
+```powershell
+git switch refactor/browser-engine
+git pull --ff-only
+cd browser-migration
+npm.cmd install --include=optional
+npm.cmd run build:editor
+npm.cmd run telegram:login
+```
+
+首次安装请先加载本目录下的 extension，再执行下文的 register-native 步骤。Linux 和 macOS 使用 npm，去掉 .cmd。Telegram 依赖为可选项，仅使用网页的用户无须登录 Telegram。若本机无法加载 TDLib，请检查 Node 及平台架构，并确认安装了 tdl 与 prebuilt-tdlib 对应平台的库。
+
+1. 本地终端提示时输入自己的 [Telegram 应用](https://my.telegram.org/apps) api_id、api_hash，按提示完成现有账号登录。输入不回显。不要把这些值、验证码或密码粘贴进任务、日志或聊天。使用的是官方 TDLib 客户端接口，账号会话独立于 Chrome 和其他 Telegram 客户端。
+2. 在编辑器点 **新建 Telegram 任务 → 刷新会话**。选择一个有权保存内容的会话。主列表和归档分别显示最多 100 个候选，也可以输入名称搜索账号已有的会话。一次登录绑定一个账号，多会话采集可在根级添加多个节点。
+3. 设置检查条数（1 至 1000，筛选前）、关键词、类型、UTC 日期范围和输出字段。结束日期含当天。点击 **预览 / 执行当前节点** 查看至多 5 条样例，最多检查 100 条，每个值最多展示 200 个字符。预览不下载附件，不推进增量进度。
+4. 确认范围后 **运行任务**。可选下载允许保存的照片、视频、文件、动画、音频、语音，单个不超过 100 MiB。未知后缀使用 .bin。受保护的会话、禁止保存或带自毁和自动删除标志的消息会跳过。仅在本人有权保存数据且符合 [Telegram API 条款](https://core.telegram.org/api/terms) 的场景使用。请勿将 Telegram 数据用于 AI 训练。此版本用于本地采集，不发送消息、不自动加入群组。
+5. 从 **采集数据管理** 查看结果，可搜索、编辑、导出、分析单次结果或预览支持的本地图片、音频和视频。**合并查看同一任务** 将最多 100 批、合计 48 MiB 的数据按时间汇总，保留原批次编号。合并视图仅供查询和导出，返回单次结果后可编辑。网页和 Telegram 分别写入独立行，不把消息内容自动提交给网页。
+6. 退出本地 Telegram 账号可运行 `npm.cmd run telegram:logout`。应用配置、数据库密钥和会话存放于用户目录 .yunmi-native/telegram，须保护整个目录。关闭任务或注销不会删除已保存的结果及下载目录。异常退出后仅在确认已无云觅登录或执行进程时移除残留的 in-use.lock。
+
+增量模式首次只读取最近的指定窗口。再运行时按消息 ID 补采新增消息，若新增量超出上限，继续运行可补完未读区间。变更账号、会话、关键词、类型或日期会重新建立起点。编辑旧消息不会触发重新采集。关闭增量可重采最近窗口，包括补下载附件。每个节点的进度按任务单独保存，写入结果成功后才更新。中断可能导致重读。导入或导出任务时移除专用浏览器引用和 Telegram 账号、会话绑定。手动设置的网页 Cookie 仍可能包含敏感内容。
+
+测试使用本机 Chromium、真实 TDLib 的未登录初始化和模拟的授权消息响应。实际登录需用户在本机完成，账号权限、网络、消息种类与 Telegram 客户端条款需在生产部署前复核。浏览器代理设置只适用于网页。
+
 ## Build and install
 
 ```bash
