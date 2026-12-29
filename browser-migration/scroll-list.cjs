@@ -59,7 +59,7 @@ async function snapshot(page,list,keyAttribute) {
 }
 
 async function move(page,{containerXPath,distance}) {
-    return page.evaluate(({xpath,distance})=>{
+    return page.evaluateHandle(({xpath,distance})=>{
         const matches=xpath ? YunmiDOM.create().getNodes(xpath) : [document.scrollingElement]
         if (matches.length!==1 || !(matches[0] instanceof Element))
             throw Error('滚动区域必须匹配一个元素，整页滚动时留空')
@@ -67,8 +67,25 @@ async function move(page,{containerXPath,distance}) {
         const old=node.scrollTop
         const step=Math.max(1,Math.floor(node.clientHeight*0.8))
         const top=distance==='screen'?old+step:node.scrollHeight
-        node.scrollTo({top,behavior:'instant'})
-        return node.scrollTop>old && node.scrollTop+node.clientHeight<node.scrollHeight-1
+        // If the viewport is anchored on a footer, inserting rows above
+        // it can scroll to the new bottom and start another load by itself.
+        const style=node.style
+        const hadStyle=node.hasAttribute('style')
+        const value=style.getPropertyValue('overflow-anchor')
+        const priority=style.getPropertyPriority('overflow-anchor')
+        const restore=()=>{
+            if (style.overflowAnchor!=='none' || style.getPropertyPriority('overflow-anchor')!=='important') return
+            style.setProperty('overflow-anchor',value,priority)
+            if (!hadStyle && !node.getAttribute('style')) node.removeAttribute('style')
+        }
+        style.setProperty('overflow-anchor','none','important')
+        try {
+            node.scrollTo({top,behavior:'instant'})
+            return {restore,canContinue:node.scrollTop>old && node.scrollTop+node.clientHeight<node.scrollHeight-1}
+        } catch(error) {
+            restore()
+            throw error
+        }
     },{xpath:containerXPath.trim(),distance})
 }
 
@@ -78,7 +95,18 @@ function check(signal) {
 
 async function waitForRows(page,list,config,current,signal) {
     check(signal)
-    const canContinue=await move(page,config)
+    const movement=await move(page,config)
+    try {
+        const canContinue=await movement.evaluate(state=>state.canContinue)
+        return await settleRows(page,list,config,current,signal,canContinue)
+    } finally {
+        // A navigation or cancellation may have disposed the original document.
+        await movement.evaluate(state=>state.restore()).catch(()=>{})
+        await movement.dispose().catch(()=>{})
+    }
+}
+
+async function settleRows(page,list,config,current,signal,canContinue) {
     const end=Date.now()+config.timeout*1000
     let candidate
     // A screen can lie wholly inside the already rendered portion. Continue

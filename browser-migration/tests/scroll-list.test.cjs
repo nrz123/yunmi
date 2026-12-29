@@ -44,8 +44,12 @@ test('scrolling respects cap, break and cancellation',{timeout:30000},async t=>{
     assert.equal(await a.page.evaluate(()=>window.scrollY),0)
     const rows=await run([step({maxPages:2})],a)
     assert.equal(rows.length,4)
-    setTimeout(()=>controller.abort(),100)
-    await assert.rejects(run([step()],a,'',[],{signal:controller.signal}),/TASK_CANCELLED/)
+    const runUntilCancelled=run([step()],a,'',[],{signal:controller.signal})
+    const cancelled=assert.rejects(runUntilCancelled,/TASK_CANCELLED/)
+    await a.page.waitForFunction(()=>document.scrollingElement.style.overflowAnchor==='none')
+    controller.abort()
+    await cancelled
+    assert.equal(await a.page.evaluate(()=>document.scrollingElement.hasAttribute('style')),false)
 })
 test('nested scroll area, recycled rows, stable IDs and overlapping windows',{timeout:30000},async t=>{
     const a=await fixture(t,`<style>body{margin:0}main{height:100px;overflow:auto}section{height:340px}article{height:40px}</style>
@@ -66,4 +70,28 @@ test('nested scroll area, recycled rows, stable IDs and overlapping windows',{ti
 test('invalid scroll options are rejected',()=>{
     for (const patch of [{mode:'foo'},{keyAttribute:'class'},{containerXPath:3},{distance:'jump'},{maxPages:0},{timeout:61}])
         assert.throws(()=>validatePagination({...config,...patch}))
+})
+test('new rows above a tall footer do not trigger a cascade of scroll events',{timeout:30000},async t=>{
+    const a=await fixture(t,`<!doctype html><html style="overflow-anchor:auto !important">
+      <style>article{height:200px}footer{height:340px}</style>
+      <main><article>1</article><article>2</article></main><footer>loading</footer>
+      <script>
+      let n=2
+      window.onscroll=()=>{
+        if(scrollY+innerHeight<document.body.scrollHeight-5 || n>=12)return
+        setTimeout(()=>{
+          n+=2
+          document.querySelector('main').insertAdjacentHTML('beforeend',
+            '<article>'+(n-1)+'</article><article>'+n+'</article>')
+        },45)
+      }
+      </script></html>`)
+    const progress=[]
+    const rows=await run([step({maxPages:3})],a,'',[],{onProgress:p=>{if(p.scrollRound)progress.push(p.added)}})
+    assert.deepEqual(progress,[2,2,2])
+    assert.deepEqual(rows.map(row=>row[0].value),['1','2','3','4','5','6'])
+    assert.deepEqual(await a.page.evaluate(()=>{
+        const style=document.scrollingElement.style
+        return [style.overflowAnchor,style.getPropertyPriority('overflow-anchor')]
+    }),['auto','important'])
 })

@@ -23,10 +23,20 @@ async function main(){
     else await adapter.open(spec.url)
     row.domReadyMs=Date.now()-start
     row.countAtDomReady=await adapter.page.locator('xpath='+spec.list).count()
+    if(spec.pagination?.mode==='scroll'){
+     // Separate an automatic scroll chain from multiple responses to one event.
+     await adapter.page.evaluate(()=>{
+      window.scrollTrace=[]
+      window.addEventListener('scroll',()=>{
+       if(window.scrollTrace.length<30)window.scrollTrace.push([Math.round(scrollY),document.scrollingElement.scrollHeight])
+      },{passive:true})
+     })
+    }
     const steps=[{nodeName:'LoopAction',pagination:spec.pagination,List:[{value:spec.list}],steps:[{nodeName:'ExtractDataAction',List:[{key:'field',type:'Text',XPath:spec.field}]}]}]
     const records=await run(steps,adapter,'',[],{onProgress:p=>{
      if(p.scrollRound)(row.scrollBatches??=[]).push(p.added)
     }})
+    if(row.scrollBatches)row.scrollTrace=await adapter.page.evaluate(()=>window.scrollTrace)
     row.elapsedMs=Date.now()-start
     row.count=records.length
     row.nonempty=records.filter(r=>r[0]?.value?.trim()).length
