@@ -108,6 +108,15 @@ test('incremental gaps survive newer arrivals, repeated runs and changing filter
     await next(['9'])
 })
 
+test('a previously empty chat still catches up when the first arrivals exceed one batch',async()=>{
+    const data=[], session=fixture(data), step=action({limit:2})
+    const empty=await collect(session,step)
+    data.push(msg(3),msg(2),msg(1))
+    const first=await collect(session,step,{cursor:empty.cursor})
+    const second=await collect(session,step,{cursor:first.cursor})
+    assert.deepEqual(ids(first.rows).concat(ids(second.rows)),['3','2','1'])
+})
+
 test('attachment download is opt-in, bounded, saved by hash and restricted to the TDLib cache',async t=>{
     const root=await temporary(t)
     const file={id:20,size:4,local:{can_be_downloaded:true}}

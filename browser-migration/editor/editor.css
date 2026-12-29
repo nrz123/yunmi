@@ -14,3 +14,21 @@
 .telegram-sample dl{padding:8px;background:#f5f7fb;border-radius:6px}
 .telegram-sample dl>div{display:grid;grid-template-columns:110px minmax(0,1fr);gap:8px}
 .telegram-sample dt{color:#536782}.telegram-sample dd{margin:0;white-space:pre-wrap}
+.palette{width:114px;flex-shrink:0}.palette button{font-size:14px;padding:8px 4px}
+.telegram-only .web-only,.workspace aside[hidden]{display:none}
+.telegram-only .flow-area{max-height:29vh}
+.telegram-only .right{min-height:0}
+.telegram-only .properties{min-height:0}
+.telegram-only .status{font-size:14px}
+.telegram-only .telegram-settings{margin:16px 4px}
+@media(max-width:720px){
+ .telegram-only{height:auto;min-height:100vh}
+ .telegram-only header{padding:8px;gap:6px}
+ .telegram-only .workspace{overflow:visible}
+ .telegram-only .right{display:flex;gap:10px}
+ .telegram-only .properties{order:-1;overflow:visible;padding:12px}
+ .telegram-only .resize{display:none}
+ .telegram-only .workspace aside{max-height:210px;min-height:0;resize:none}
+ .telegram-only .flow-area{min-height:260px}
+ .telegram-settings fieldset{min-width:0}
+}

@@ -118,11 +118,11 @@ async function collect(session, step, options={}) {
         }
         options.progress?.({scanned,matched:rows.length})
         if (before === start) break
-        if (scanned === limit && floor) gap = true // A short page may not include the next ID.
+        if (scanned === limit && prior) gap = true // A short page may not include the next ID.
     }
     check()
     // First run intentionally starts with a bounded recent window.
-    const cursor = gap && floor ? {fingerprint,last:floor,high,before} : {fingerprint,last:high}
+    const cursor = gap && prior ? {fingerprint,last:floor,high,before} : {fingerprint,last:high}
     return {rows,scanned,cursor}
 }
 

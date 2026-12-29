@@ -32,7 +32,7 @@ export default function TelegramAction({s,redraw,busy,go,sample}) {
         change({fields:next,media:next.includes('path')})
     }
     return <div className="telegram-settings">
-        <p>首次使用请在 browser-migration 目录运行 <code>npm.cmd run telegram:login</code>，在本机终端完成 Telegram 授权。</p>
+        {!s.chatId && !list && <p>首次登录请在 browser-migration 目录运行 <code>{navigator.platform.startsWith('Win')?'npm.cmd':'npm'} run telegram:login</code>，在本机终端完成授权。</p>}
         <Space wrap>
             <Input aria-label="搜索 Telegram 会话" placeholder="按名称搜索已有会话" value={query}
                 onChange={e=>setQuery(e.target.value)} disabled={busy} onPressEnter={refresh}/>
@@ -45,7 +45,7 @@ export default function TelegramAction({s,redraw,busy,go,sample}) {
                 {list.chats.map(c=><option key={c.id} value={c.id}>{c.kind} · {c.title} ({c.id})</option>)}
             </select>
         </label>}
-        <strong>{s.chatId ? '已绑定 '+s.title+' ('+s.chatId+')' : '尚未绑定，请刷新会话并选择'}</strong>
+        {s.chatId && <strong>已绑定 {s.title} ({s.chatId})</strong>}
         <Space wrap>
             <label>每次检查最近 <InputNumber aria-label="检查消息数" min={1} max={1000} precision={0} value={s.limit} disabled={busy} onChange={limit=>change({limit})}/> 条</label>
             <select aria-label="Telegram 消息类型" disabled={busy} value={s.kind} onChange={e=>change({kind:e.target.value})}>
