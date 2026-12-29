@@ -67,7 +67,7 @@ async function collectBatch(session,step,{cursor,progress,...options}={}) {
         stats.push({chatId,title,scanned:batch.scanned,matched:batch.rows.length,status})
     }
     if (options.signal?.aborted) throw Error('TASK_CANCELLED')
-    if (!success && failures) throw Object.assign(Error('Telegram 暂时无法读取，已保留上次进度'),{temporary:true})
+    if (!success && stats.some(s=>s.status==='deferred')) throw Object.assign(Error('Telegram 暂时无法读取，已保留上次进度'),{temporary:true})
     if (!success) throw Error('所选 Telegram 会话均不可用或不允许保存内容')
     return {rows,stats,scanned,cursor:chats.length===1 ? byChat[step.chatId] : {byChat}}
 }

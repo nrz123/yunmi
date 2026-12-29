@@ -7,6 +7,7 @@ export function newNode(type,extra={}){
  return {nodeName:type,key:key(),List:[],...(type==='TelegramAction'?defaults():{}),...(groups.has(type)?{steps:[]}:{}),...(type==='WaitAction'?{LoopTime:1,WaitSeconds:0}:type==='PageAction'?{Type:'Scroll'}:type==='QuitAction'?{Type:'Break'}:{}),...extra}
 }
 export function find(root,id,parent=null){
+ if(id==null)return null
  if(root.key===id)return {node:root,parent}
  for(const child of root.steps||[]){const result=find(child,id,root);if(result)return result}
  return null
@@ -17,7 +18,7 @@ export function add(root,id,node,mode='auto'){
  if(mode==='child'||(mode==='auto'&&groups.has(target.node.nodeName))){if(!groups.has(target.node.nodeName))throw Error('此节点不能包含子节点');(target.node.steps??=[]).push(node)}
  else {if(!target.parent)throw Error('不能移动根节点');const i=target.parent.steps.indexOf(target.node);target.parent.steps.splice(i+(mode==='before'?0:1),0,node)}
 }
-export function remove(root,id){const t=find(root,id);if(t?.parent){t.parent.steps.splice(t.parent.steps.indexOf(t.node),1);return t.parent.key||t.parent.steps[0]?.key}return id}
+export function remove(root,id){const t=find(root,id);if(t?.parent){t.parent.steps.splice(t.parent.steps.indexOf(t.node),1);return t.parent.key??t.parent.steps[0]?.key??null}return id}
 export function move(root,id,delta){const t=find(root,id);if(!t?.parent)return;const list=t.parent.steps,i=list.indexOf(t.node),j=i+delta;if(j>=0&&j<list.length)[list[i],list[j]]=[list[j],list[i]]}
 export function wrap(root,id,wrapper){
  const target=find(root,id)
@@ -42,12 +43,12 @@ export function ancestors(root,id){
  function visit(node){if(node.key===id)return true;for(const child of node.steps||[]){path.push(node);if(visit(child))return true;path.pop()}return false}
  return visit(root)?path:[]
 }
-export function operation(selection,type,value,header){
+export function operation(selection,type,value,header,inRow=false){
  const {absXPaths=[],relXPaths=[],loopXPath,useLoop}=selection||{}
  const paths=useLoop?relXPaths:absXPaths
  if(!paths.length)throw Error('请选择元素')
  if(!['extract','video'].includes(type)&&paths.length!==1)throw Error('请只选择一个元素')
- if(useLoop&&['branch','text','repeat'].includes(type))throw Error('此操作需要单个绝对定位元素')
+ if(useLoop&&!inRow&&['branch','text','repeat'].includes(type))throw Error('此操作需要单个绝对定位元素')
  if(useLoop&&absXPaths.length)throw Error('请分别添加全局字段和循环字段')
  let selected
  if(['extract','video'].includes(type))selected=newNode('ExtractDataAction',{List:paths.map((XPath,i)=>({
@@ -60,15 +61,33 @@ export function operation(selection,type,value,header){
  else throw Error('未知操作')
  let node=selected
  if(type==='repeat')node=newNode('WaitAction',{LoopTime:50,WaitSeconds:0,steps:[node]})
- if(useLoop)node=newNode('LoopAction',{List:[{value:loopXPath}],steps:[node]})
+ if(useLoop&&!inRow)node=newNode('LoopAction',{List:[{value:loopXPath}],steps:[node]})
  return {node,selected}
 }
 export function normalize(raw){
  const root=typeof raw==='string'?JSON.parse(raw):structuredClone(raw)
  if(!root||!Array.isArray(root.steps))throw Error('无效任务格式')
  const seen=new Set()
- function visit(nodes,depth=0){if(depth>32||!Array.isArray(nodes))throw Error('任务结构不合法')
- for(const n of nodes){if(!labels[n.nodeName])throw Error('未知节点 '+n.nodeName);n.key??=key();if(seen.has(n.key))throw Error('重复节点 key');seen.add(n.key);n.List??=[];if(n.nodeName==='TelegramAction')validate(n,false);if(groups.has(n.nodeName))n.steps??=[];if(n.steps)visit(n.steps,depth+1)}}
+ const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v)
+ function visit(nodes,depth=0){
+  if(depth>32||!Array.isArray(nodes))throw Error('任务结构不合法')
+  for(const n of nodes){
+   if(!record(n)||!Object.hasOwn(labels,n.nodeName))throw Error('存在无效流程节点')
+   n.key??=key()
+   if(typeof n.key!=='string'||!n.key||seen.has(n.key))throw Error('节点标识无效或重复')
+   seen.add(n.key)
+   if(seen.size>500)throw Error('任务节点超过 500 个')
+   n.List??=[]
+   const validItem=n.nodeName==='CookieAction' ? group=>Array.isArray(group)&&group.every(record) : record
+   if(!Array.isArray(n.List)||!n.List.every(validItem))throw Error(labels[n.nodeName]+'的列表格式错误')
+   if(n.nodeName==='ExtractDataAction')for(const field of n.List){
+    if(field.regs!=null&&(!Array.isArray(field.regs)||!field.regs.every(record)))throw Error('字段替换规则格式错误')
+   }
+   if(n.nodeName==='TelegramAction')validate(n,false)
+   if(groups.has(n.nodeName))n.steps??=[]
+   if(n.steps!=null)visit(n.steps,depth+1)
+  }
+ }
  visit(root.steps);return root
 }
 

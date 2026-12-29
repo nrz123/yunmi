@@ -17,8 +17,13 @@ async function listChats(session, {archive=false, query=''}={}) {
     const {chat_ids} = await invoke(term ? {_: 'searchChatsOnServer',query:term,limit:100}
         : {_: 'getChats',chat_list,limit:100})
     const chats = []
-    for (const id of chat_ids) {
-        const chat = await invoke({_: 'getChat',chat_id:id})
+    for (const id of new Set(chat_ids)) {
+        let chat
+        try { chat = await invoke({_: 'getChat',chat_id:id}) }
+        catch (error) {
+            if ([403,404].includes(error.code)) continue
+            throw error
+        }
         const kind = chatKind(chat,accountId)
         if (kind) chats.push({id:String(chat.id),title:chat.title.slice(0,160),kind})
     }

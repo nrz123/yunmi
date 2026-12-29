@@ -89,6 +89,11 @@ test('React workflow editor renders all 11 original property panels and supports
   await p.getByRole('button',{name:'采集数据',exact:true}).click()
   const loop=p.locator('.canvas .step').filter({hasText:'元素列表'})
   await loop.waitFor()
+  // Add one more column after the initial grouped selection was committed.
+  await tab.locator('#row-b p').click()
+  await p.getByRole('button',{name:'采集数据',exact:true}).click()
+  await p.locator('.ExtractDataActionRow').nth(1).waitFor()
+  assert.equal(await loop.count(),1)
   await loop.click()
   await p.waitForFunction(()=>document.querySelector('[role=status]')?.textContent==='已执行 元素列表')
   await p.getByLabel('删除当前节点').click()

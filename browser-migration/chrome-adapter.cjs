@@ -25,6 +25,7 @@ class ChromeAdapter {
             if(url.password)launch.proxy.password=decodeURIComponent(url.password)
         }
         this.closePromise=null
+        this.popupParents=new WeakMap()
         this.persistent=Boolean(profileDir)
         try {
             if(this.persistent){
@@ -67,17 +68,19 @@ class ChromeAdapter {
     async open(value,{waitSeconds=3,checkStatus=false,checkAccess=false}={}){
         const url=normalizeUrl(value)
         const page=this.page
-        try {
-            const response=await page.goto(url,{waitUntil:'domcontentloaded',timeout:60000})
-            if(checkStatus && response?.status()>=400){
-                const code=response.status()
-                throw Object.assign(Error('网页返回 HTTP '+code),{code,retryAfter:retryAfter(response.headers()['retry-after'])})
-            }
+        // Chrome keeps the previous document for 204 responses and downloads.
+        // A non-empty page.url() does not mean this navigation committed.
+        let response
+        try { response=await page.goto(url,{waitUntil:'domcontentloaded',timeout:60000}) }
+        catch(error) {
+            if (!page.isClosed() && /net::ERR_ABORTED/.test(error.message))
+                throw Object.assign(Error('网址未加载新页面，已取消后续网页操作'),{code:'NO_DOCUMENT'})
+            throw error
         }
-        catch(e){
-            if(page.isClosed()||!page.url()||page.url()==='about:blank')throw e
-            if(!/ERR_ABORTED|Navigation interrupted|frame was detached/i.test(e.message))throw e
-        }
+        const code=response?.status()
+        if (code===204 || code===205) throw Object.assign(Error('网页未返回内容'),{code:'NO_DOCUMENT'})
+        if (checkStatus && code>=400)
+            throw Object.assign(Error('网页返回 HTTP '+code),{code,retryAfter:retryAfter(response.headers()['retry-after'])})
         await this.waitForStable(waitSeconds)
         if (checkAccess) await checkPage(page)
         return page.url()
@@ -91,9 +94,9 @@ class ChromeAdapter {
         const ms=Math.min(30000,seconds*1000)
         const nav=ms?page.waitForNavigation({waitUntil:'commit',timeout:ms}).then(()=>true).catch(e=>{if(e.name==='TimeoutError'||/interrupted|closed|detached/i.test(e.message))return false;throw e}):Promise.resolve(false)
         const popup=ms?page.waitForEvent('popup',{timeout:ms}).catch(e=>{if(e.name==='TimeoutError')return null;throw e}):Promise.resolve(null)
-        await locator.click({button,timeout:15000})
-        const [navigated,newPage]=await Promise.all([nav,popup])
+        const [navigated,newPage]=await Promise.all([nav,popup,locator.click({button,timeout:15000})])
         if(newPage){
+            this.popupParents.set(newPage,page)
             this.page=newPage
             newPage.setDefaultTimeout(15000)
             await newPage.waitForLoadState('domcontentloaded',{timeout:30000}).catch(e=>{if(e.name!=='TimeoutError')throw e})
@@ -114,7 +117,13 @@ class ChromeAdapter {
     async fill(xpath,text){await this.locator(xpath).fill(String(text),{timeout:15000})}
     async scroll(){await this.page.evaluate(()=>window.scrollBy(0,document.documentElement.clientHeight))}
     async back(){
-        await this.page.goBack({waitUntil:'domcontentloaded',timeout:60000}).catch(e=>{if(!/Timeout|interrupted/i.test(e.message))throw e})
+        const page=this.page,origin=page.url()
+        const parent=this.popupParents.get(page)
+        const response=await page.goBack({waitUntil:'domcontentloaded',timeout:60000})
+        if (!response && page.url()===origin && parent && !parent.isClosed()) {
+            await page.close()
+            this.page=parent
+        }
         await this.waitForStable(1)
     }
     async setCookies(cookies,clear=false){

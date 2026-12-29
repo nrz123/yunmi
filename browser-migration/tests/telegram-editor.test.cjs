@@ -152,5 +152,15 @@ test('editor chooses a Telegram source, previews, runs twice and exports without
     await click('从头运行')
     await page.getByRole('status').filter({hasText:'已完成 5 条记录'}).waitFor()
     assert.equal(runs.at(-1).resume,undefined)
+    await choose('任务','新建网页任务')
+    await page.evaluate(()=>{
+        const event={addListener(){},removeListener(){}}
+        const tab={id:99,url:'https://example.com/start'}
+        Object.assign(chrome.tabs,{create:async()=>tab,get:async()=>tab,onUpdated:event,onRemoved:event})
+    })
+    await page.getByLabel('网页地址').fill('https://example.com/start')
+    await click('打开')
+    await page.getByRole('status').filter({hasText:'已绑定目标网页'}).waitFor()
+    assert.equal(await page.getByLabel('网址列表 · 每行一个').inputValue(),'https://example.com/start')
     assert.deepEqual(errors,[])
 })

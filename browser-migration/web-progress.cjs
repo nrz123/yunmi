@@ -61,8 +61,8 @@ function webProgress(revision,snapshot) {
         },
         row(){position.offset++},
         finish(count) {
-            if (expected && !reached && !chain) throw Error('原列表未加载，已保留断点，请检查网页和选择器')
-            if (expected && !reached) changed()
+            // A missing page is not proof that the site deleted its old rows.
+            if (expected && !reached) throw Error('未能回到原列表位置，已保留断点，请检查网页和翻页设置')
             if (rebuilding && !chain) throw Error('重采时原列表未加载，已保留断点')
             rebuilding=false
             expected=null

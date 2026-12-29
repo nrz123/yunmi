@@ -139,12 +139,10 @@ function matchesIn(row,{tag,attribute,value}) {
     return Array.from(row.getElementsByTagName(tag)).filter(node=>
         attribute==='class'?node.classList.contains(value):node.getAttribute(attribute)===value)
 }
-function fieldHints() {
-    if (!useLoop || !loopXPath.length) return []
-    const rows=getNodes(toXPath(loopXPath)).slice(0,8)
+function fieldHints(rows,paths) {
     if (rows.length<2) return []
-    return relXPaths.map(parts=>{
-        const path=relativeXPath(parts)
+    rows=rows.slice(0,8)
+    return paths.map(path=>{
         if (!path) return null
         const sample=rows.map(row=>document.evaluate('.'+path,row,null,XPathResult.FIRST_ORDERED_NODE_TYPE,null).singleNodeValue)
         if (sample.some(el=>!el)) return null
@@ -163,12 +161,36 @@ function fieldHints() {
         return null
     })
 }
+// A second selection made after saving the first column has a document
+// XPath. Translate it in the live DOM before appending it to an existing row.
+function inRows(list,selection) {
+    const rows=new Set(list.flatMap(path=>getNodes(path)))
+    if (!rows.size) throw Error('当前元素列表未匹配到行，请检查网页和列表设置')
+    if (selection.useLoop) {
+        const selected=getNodes(selection.loopXPath)
+        if (rows.size!==selected.length || selected.some(row=>!rows.has(row)))
+            throw Error('选中的元素属于另一组列表，请先选择上级网页节点')
+        return selection
+    }
+    const paths=new Set()
+    for (const xpath of selection.absXPaths) {
+        const matches=getNodes(xpath)
+        if (matches.length!==1) throw Error('选中元素已变化，请重新选择')
+        const node=matches[0]
+        let row=node
+        while(row&&!rows.has(row)) row=row.parentElement
+        if(!row) throw Error('选中元素不在当前列表内，请选择上级网页节点后再添加')
+        paths.add(relativeXPath(nodeXPath(node).slice(nodeXPath(row).length)))
+    }
+    const relXPaths=[...paths]
+    return {useLoop:true,relXPaths,fieldHints:fieldHints([...rows],relXPaths)}
+}
 function emitSelection(){
     emit({
         absXPaths:absXPaths.map(toXPath),
         loopXPath:toXPath(loopXPath),
         relXPaths:relXPaths.map(relativeXPath),
-        fieldHints:fieldHints(),
+        fieldHints:useLoop?fieldHints(getNodes(toXPath(loopXPath)),relXPaths.map(relativeXPath)):[],
         useLoop,
         similarityCount:similarity.size
     })
@@ -423,7 +445,7 @@ function operate(xpath, events) {
         return true
     } finally {paused=false}
 }
-return {getNodes,nodeXPath,toXPath,listEntries,xpaths,ready,extract,edit,operate,fill,
+return {getNodes,nodeXPath,toXPath,listEntries,xpaths,inRows,ready,extract,edit,operate,fill,
     start:()=>setListener(document),stop:()=>clearListener(document),clear,selectSimilar}
 }
 global.YunmiDOM = Object.freeze({create})

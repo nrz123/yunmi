@@ -2,6 +2,17 @@
 
 This branch replaces Electron's embedded WebContentsView and IPC bridge with a Chrome extension UI plus a local Native Messaging runner. The original Electron application and its `src/browser.js` task JSON remain unchanged on the main branch. The extension is not an iframe browser: it controls the user's real Chrome tab for element selection/preview and launches a separate, isolated Chrome context for task execution (visible by default; optional headless mode).
 
+## 0.8.1 · 操作与数据修复
+
+请同时更新本地服务和扩展。重新构建并加载扩展后，刷新之前打开的目标网页，再重新打开编辑器。本次未增加扩展权限。
+
+- 删除最后一个节点后可以直接添加新节点。新建网页任务后首次打开的网址会填入空白网址列表。运行前检查空流程和缺失的起始网址。导入时先检查列表、节点和字段替换规则，格式错误会提示并保留当前任务。
+- 先采集列表标题，再点选任一行的价格并点击 **采集数据**，即可把价格加入原提取节点。补选字段按所在行定位。要添加列表外的字段，请先选中上级网页节点。
+- 打开无内容的网址时不会继续在上一个页面上点击或提取。采集弹出详情页后，**操作页面 → 页面回退** 在弹出页没有历史记录时会回到原列表。
+- 更新预览样例不会使新断点失效。若在已保存的页面之前丢失下一页入口，会保留原结果并提示检查。当前页只读了一部分时，补完该页后可以首次点击下一页。仍不会为了恢复旧进度重复点击脚本按钮。
+- 切换历史结果后刷新页面会保留当前批次。清空历史选择会清空表格并禁用删除操作。
+- Telegram 会话列表跳过已失效的会话并去重。定时采集同时遇到临时断线与失效会话时，按临时错误规则处理，不受会话顺序影响。
+
 ## 0.8.0 · 网页续采与 Telegram 后台定时采集
 
 请同时更新扩展和本地服务，运行 `npm.cmd run build:editor` 后在 Chrome 扩展管理页重新加载。新增 `storage` 和 `alarms` 两项权限，用于浏览器会话内的定时任务，不增加网站访问范围。旧版未完成的结果仍可查看、导出，因缺少进度信息无法续采。

@@ -147,7 +147,7 @@ class Workflow {
                         } catch (error) {
                             // Do not run child actions on a failed page, or fall through
                             // to a sibling action on an unknown tab after the last URL.
-                            if (this.web?.replayThrough || (!temporary(error) && ![404,410].includes(error.code))) throw error
+                            if (this.web?.replayThrough || (!temporary(error) && ![404,410,'NO_DOCUMENT'].includes(error.code))) throw error
                             if (!more && !step.NewPage && !(opened && step===this.finalStep)) throw error
                             if (++failures>=3) throw Error('连续 3 个网址无法读取，已停止本轮')
                             this.report('skipUrl',{index})

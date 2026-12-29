@@ -174,3 +174,50 @@ test('picker learns a stable field, rebinds only inside its row and refuses an a
     const changed={...fields[0],XPath:'/SPAN'}
     assert.equal((await a.extract([changed],paths[0]))[0].value,'wrong')
 })
+
+test('looking at preview samples does not invalidate a checkpoint',timing,async t=>{
+    const {url}=await serve(t,()=>articles('old','new'))
+    const task=taskFor(url+'/')
+    const loop=task.steps[0].steps[0]
+    const field=loop.steps[0].List[0]
+    field.regs=[{source:'one',target:'two',result:'old'}]
+    const {id,resume}=await stopAfter(task,1)
+    field.SampleText='preview'
+    field.regs[0].result='preview'
+    loop.TextList=['preview']
+    assert.deepEqual((await dispatch({type:'resumeInfo',id,task})).resume,resume)
+    await dispatch({type:'saveWorkflow',id,task})
+    assert.deepEqual((await dispatch({type:'resumeInfo',id,task})).resume,resume)
+    field.regs[0].target='three'
+    assert.equal((await dispatch({type:'resumeInfo',id,task})).resume,null)
+})
+test('a lost next link during replay keeps the verified result instead of completing with fewer rows',timing,async t=>{
+    let lost=false
+    const {url}=await serve(t,u=>u==='/two'?articles('C','D'):articles('A','B')+(lost?'':'<a href="/two">More</a>'))
+    const task=taskFor(url+'/',{xpath:'//a',maxPages:2,timeout:3})
+    const stopped=await stopAfter(task,3)
+    lost=true
+    await assert.rejects(dispatch({type:'run',...stopped}),/断点/)
+    const {resume}=await dispatch({type:'resumeInfo',id:stopped.id,task})
+    assert.equal(resume.count,3)
+    lost=false
+    assert.deepEqual(values(await dispatch({type:'run',id:stopped.id,resume})),['A','B','C','D'])
+})
+test('a new next-page action is allowed after finishing a partly read first page',timing,async t=>{
+    const {url,calls}=await serve(t,u=>u==='/two'?articles('C','D'):articles('A','B')+
+        '<button onclick="location.href=\'/two\'">More</button>')
+    const task=taskFor(url+'/',{xpath:'//button',maxPages:2,timeout:3})
+    const stopped=await stopAfter(task,1)
+    const result=await dispatch({type:'run',...stopped})
+    assert.deepEqual(values(result),['A','B','C','D'])
+    assert.equal(calls.filter(u=>u==='/two').length,1)
+})
+test('scripted next buttons are not replayed to reconstruct previous pages',timing,async t=>{
+    const {url,calls}=await serve(t,u=>u==='/two'?articles('C','D'):articles('A','B')+
+        '<button onclick="location.href=\'/two\'">More</button>')
+    const task=taskFor(url+'/',{xpath:'//button',maxPages:2,timeout:3})
+    const stopped=await stopAfter(task,3)
+    await assert.rejects(dispatch({type:'run',...stopped}),/脚本或按钮翻页/)
+    assert.equal(calls.filter(u=>u==='/two').length,1)
+    assert.equal((await dispatch({type:'resumeInfo',id:stopped.id,task})).resume.count,3)
+})

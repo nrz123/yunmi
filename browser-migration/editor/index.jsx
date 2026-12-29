@@ -46,6 +46,11 @@ function chooseResume(info,notice) {
   })
  })
 }
+function fillDraftUrl(task,url){
+ const [first]=task.steps
+ if(task.steps.length!==1 || first.nodeName!=='NavigateAction' || first.List.length)return task
+ return {...task,steps:[{...first,List:[{value:url}]}]}
+}
 function App({initialTabId}){
  const [tabId,setTabId]=useState(initialTabId),[targets,setTargets]=useState([]),[manageTasks,setManageTasks]=useState(false)
  const initialized=useRef(false)
@@ -67,15 +72,20 @@ function App({initialTabId}){
  const act=async fn=>{if(actionLock.current)return;actionLock.current=true;setBusy(true);try{await fn()}catch(e){fail(e)}finally{actionLock.current=false;setBusy(false)}}
  const command=(type,args)=>pageCommand(tabId,type,args)
  const refreshTargets=async()=>{const tabs=await chrome.tabs.query({});setTargets(tabs.filter(t=>/^https?:/i.test(t.url||'')).map(t=>({id:t.id,label:t.title||t.url,url:t.url})))}
- const init=async()=>{if(!tabId)throw Error('请从目标网页打开云觅扩展');const t=await chrome.tabs.get(tabId);if(!/^https?:/i.test(t.url||''))throw Error('当前网页未授权或不支持');return t.url}
+ const init=async(pending=false)=>{if(!tabId)throw Error('请从目标网页打开云觅扩展');const t=await chrome.tabs.get(tabId);if(pending&&/^https?:/i.test(t.pendingUrl||''))return t.pendingUrl;if(!/^https?:/i.test(t.url||''))throw Error('当前网页未授权或不支持');return t.url}
  useEffect(()=>{
   let alive=true
   stopPicking();targetUrl.current=''
   if(!tabId){setNotice('请选择目标网页、输入网址或新建 Telegram 任务');return}
-  init().then(u=>{
+  init(true).then(u=>{
    if(!alive)return
    targetUrl.current=u;setUrl(u)
-   if(!initialized.current){initialized.current=true;const n=newNode('NavigateAction',{List:[{value:u}]});setRoot(prev=>prev.steps.length?prev:{steps:[n]});setId(prev=>prev??n.key)}
+   if(!initialized.current){
+    initialized.current=true
+    const n=newNode('NavigateAction',{List:[{value:u}]})
+    setRoot(prev=>prev.steps.length?prev:{steps:[n]})
+    setId(prev=>prev??n.key)
+   }else if(!saved)setRoot(task=>fillDraftUrl(task,u))
    setNotice('已绑定目标网页')
   }).catch(e=>{if(alive)fail(e)})
   const resume=async(current)=>{
@@ -142,7 +152,7 @@ function App({initialTabId}){
   }catch(e){if(epoch===pageEpoch.current){stopPicking();throw e}}
  })
 
- const navigate=async u=>{u=String(u||'').trim();if(!u||(/^[a-z][a-z0-9+.-]*:\/\//i.test(u)&&!/^https?:\/\//i.test(u)))throw Error('仅支持普通 HTTP(S) 网页');const p=new URL(/^https?:\/\//i.test(u)?u:'https://'+u);if(!['http:','https:'].includes(p.protocol)||p.username||p.password)throw Error('仅支持普通 HTTP(S) 网页');if(tabId)await chrome.tabs.update(tabId,{url:p.href});else{const t=await chrome.tabs.create({url:p.href});setTabId(t.id);refreshTargets().catch(()=>{})}setUrl(p.href);setSelection(null)}
+ const navigate=async u=>{u=String(u||'').trim();if(!u||(/^[a-z][a-z0-9+.-]*:\/\//i.test(u)&&!/^https?:\/\//i.test(u)))throw Error('仅支持普通 HTTP(S) 网页');const p=new URL(/^https?:\/\//i.test(u)?u:'https://'+u);if(!['http:','https:'].includes(p.protocol)||p.username||p.password)throw Error('仅支持普通 HTTP(S) 网页');if(tabId)await chrome.tabs.update(tabId,{url:p.href});else{const t=await chrome.tabs.create({url:p.href});setTabId(t.id);refreshTargets().catch(()=>{})}setUrl(p.href);setSelection(null);if(!saved)setRoot(task=>fillDraftUrl(task,p.href))}
  const go=act
  // Capture only cookies applicable to the currently bound page and its store.
  // Request optional host permission directly from the user's + button gesture.
@@ -182,7 +192,29 @@ function App({initialTabId}){
   setNotice('已添加当前网页会话：'+cookies.length+' 个 Cookie（第 '+target.List.length+' 组）')
  })
  const insert=n=>{const target=find(root,id)?.node;if(mode==='wrap'||(mode==='auto'&&n.nodeName==='CookieAction'&&target?.nodeName==='NavigateAction'))wrap(root,id,n);else add(root,id,n,mode);setId(n.key);redraw()}
- const doOperation=async(type,value)=>{const {node:n,selected}=operation(selection,type,value,header);if(['extract','video'].includes(type)&&!selection.useLoop&&node?.nodeName==='ExtractDataAction'){node.List.push(...selected.List);await updata(node)}else{add(root,id,n,'auto');setId(selected.key)}redraw();setSelection(null);await command('YUNMI_CLEAR')}
+ const doOperation=async(type,value)=>{
+  if(!selection)throw Error('请先在当前网页选择元素')
+  const epoch=pageEpoch.current
+  const loop=node&&[...ancestors(root,id),node].findLast(s=>s.nodeName==='LoopAction')
+  let input=selection
+  if(loop){
+   const base=await scope(loop)
+   const list=loop.List.filter(x=>x.value).map(x=>base+x.value)
+   input=await command('YUNMI_IN_ROWS',{list,selection})
+   if(epoch!==pageEpoch.current)throw Error('网页已切换，请重新选择元素')
+  }
+  const {node:n,selected}=operation(input,type,value,header,!!loop)
+  if(['extract','video'].includes(type)&&n===selected&&node?.nodeName==='ExtractDataAction'){
+   node.List.push(...selected.List)
+   await updata(node)
+  }else{
+   add(root,id,n,'auto')
+   setId(selected.key)
+  }
+  redraw()
+  setSelection(null)
+  if(epoch===pageEpoch.current)await command('YUNMI_CLEAR')
+ }
  // Resolve the first row in each enclosing loop, never fall back to an
  // unrelated document-wide element if an ancestor no longer matches.
  const scope=async s=>{
@@ -290,10 +322,13 @@ function App({initialTabId}){
   if(autoPreview && s.nodeName!=='TelegramAction')preview(s)
   else updata(s)
  }
- const loadTask=(t,stored=false)=>{if(!t||typeof t!=='object')throw Error('无效任务格式');const parsed=normalize(t.step??t.task??t),r=stored?parsed:portable(parsed);if(!sources(r.steps).web)stopPicking();setSample(null);initialized.current=true;revision.current++;setRoot(r);setProxy(r.proxy||'');setMseOrigin(r.mseOrigin||'');setHeadless(Boolean(r.headless));setId(r.steps[0]?.key);setName(t.name||'导入任务');setSaved(stored?t.id||null:null);setResult(null);setSelection(null)}
+ const loadTask=(t,stored=false)=>{if(!t||typeof t!=='object')throw Error('无效任务格式');const parsed=normalize(t.step??t.task??t),r=stored?parsed:portable(parsed);stopPicking();setText(null);setSessionDiagnostic(null);setMode('auto');setSample(null);initialized.current=true;revision.current++;setRoot(r);setProxy(r.proxy||'');setMseOrigin(r.mseOrigin||'');setHeadless(Boolean(r.headless));setId(r.steps[0]?.key);setName(t.name||'导入任务');setSaved(stored?t.id||null:null);setResult(null);setSelection(null)}
  const save=async()=>{const r=await native({type:'saveWorkflow',id:saved,name,task:root});setSaved(r.id);setNotice('已保存 '+r.name);return r}
  const runTask=schedule=>go(async()=>{
   const {web,telegram}=taskSources
+  if(!root.steps.length)throw Error('请先添加采集节点')
+  if(root.steps[0].nodeName==='NavigateAction'&&!root.steps[0].List.some(x=>String(x.value||'').trim()))
+   throw Error('请在打开网页节点填写网址，或添加当前网页')
   if(schedule) {
    validateTask(root)
    validateSchedule(schedule)
@@ -382,7 +417,7 @@ function App({initialTabId}){
  <Toolbar {...{busy,running,name,setName,tasks,tools,openData}}
    save={()=>go(save)} run={runTask} stop={()=>runController.current?.abort()}
    schedule={telegramOnly&&root.steps.every(s=>s.nodeName==='TelegramAction'&&s.incremental)}/>
- <section className="navigation web-only"><select aria-label="目标网页" value={tabId||''} disabled={busy} onFocus={()=>refreshTargets().catch(fail)} onChange={e=>{const next=Number(e.target.value)||null;if(next===tabId)return;setTabId(next)}}><option value="">选择目标网页</option>{tabId&&!targets.some(t=>t.id===tabId)&&<option value={tabId}>{url||'当前网页'}</option>}{targets.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}</select><Button aria-label="后退" disabled={!tabId||busy} onClick={()=>go(()=>chrome.tabs.goBack(tabId))}>←</Button><Button disabled={!tabId||busy} onClick={()=>go(()=>chrome.tabs.reload(tabId))}>刷新</Button><Input aria-label="网页地址" value={url} onChange={e=>setUrl(e.target.value)} onPressEnter={()=>go(()=>navigate(url))}/><Button onClick={()=>go(()=>navigate(url))}>打开</Button><Button disabled={!tabId||busy} onClick={()=>go(async()=>{const t=await chrome.tabs.update(tabId,{active:true});await chrome.windows.update(t.windowId,{focused:true})})}>查看网页</Button><Switch disabled={!tabId||busy} checked={edit} checkedChildren="编辑" unCheckedChildren="浏览" onChange={pick}/></section>
+ <section className="navigation web-only"><select aria-label="目标网页" value={tabId||''} disabled={busy} onFocus={()=>refreshTargets().catch(fail)} onChange={e=>{const next=Number(e.target.value)||null;if(next===tabId)return;setTabId(next)}}><option value="">选择目标网页</option>{tabId&&!targets.some(t=>t.id===tabId)&&<option value={tabId}>{url||'当前网页'}</option>}{targets.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}</select><Button aria-label="后退" disabled={!tabId||busy} onClick={()=>go(()=>chrome.tabs.goBack(tabId))}>←</Button><Button disabled={!tabId||busy} onClick={()=>go(()=>chrome.tabs.reload(tabId))}>刷新</Button><Input aria-label="网页地址" value={url} onChange={e=>setUrl(e.target.value)} onPressEnter={()=>go(()=>navigate(url))}/><Button aria-label="打开" disabled={busy} onClick={()=>go(()=>navigate(url))}>打开</Button><Button disabled={!tabId||busy} onClick={()=>go(async()=>{const t=await chrome.tabs.update(tabId,{active:true});await chrome.windows.update(t.windowId,{focused:true})})}>查看网页</Button><Switch disabled={!tabId||busy} checked={edit} checkedChildren="编辑" unCheckedChildren="浏览" onChange={pick}/></section>
  <ScheduleStatus/>
  <div className="status-line"><div role="status" className="status">{notice}</div><small data-testid="yunmi-build-version">v{__YUNMI_BUILD_VERSION__}{__YUNMI_BUILD_VERSION__!==chrome.runtime.getManifest().version&&<strong> · 版本不一致，请重新构建编辑器</strong>}</small></div><div className="preview-mode web-only"><Checkbox checked={autoPreview} onChange={e=>setAutoPreview(e.target.checked)}>点击流程节点时执行网页操作</Checkbox>{root.profileId&&<small>已绑定专用会话</small>}</div>
  <div className="workspace"><aside hidden={telegramOnly&&!result}>{!telegramOnly&&<><h3>网页操作</h3><p>目标网页位于真实 Chrome 标签页，可与编辑器并排显示。</p><Space wrap>{Boolean(selection?.similarityCount)&&<Button onClick={()=>go(()=>command('YUNMI_SELECT_SIMILAR'))}>一键选中相似元素（{selection.similarityCount}）</Button>}{selection&&!selection.useLoop&&only&&<Button onClick={()=>setText('')}>输入文字</Button>}{selection&&only&&<Button onClick={()=>go(()=>doOperation('click'))}>点击按钮</Button>}{selection&&!selection.useLoop&&only&&<Button onClick={()=>go(()=>doOperation('repeat'))}>循环点击</Button>}{selection&&<Button onClick={()=>go(()=>doOperation('extract'))}>采集数据</Button>}{selection&&<Button onClick={()=>go(()=>doOperation('video'))}>采集视频</Button>}{selection&&!selection.useLoop&&only&&<Button onClick={()=>go(()=>doOperation('branch'))}>条件分支</Button>}{selection&&<Button onClick={()=>go(async()=>{await command('YUNMI_CLEAR');setSelection(null)})}>取消选择</Button>}</Space>{selection?<details><summary>所选元素详情</summary><pre>{JSON.stringify(selection,null,2)}</pre></details>:<p>切换到编辑模式，在网页上点选要采集的内容。</p>}</>}{result&&<><h3>采集结果 {result.count} 条</h3><p>媒体文件 {result.assetCount||0} 个引用；媒体失败 {result.mediaFailures||0} 项</p><ChatReport stats={result.telegramStats}/><details><summary>结果预览与保存位置</summary><pre>{JSON.stringify(result.preview,null,2)}</pre><small>结果编号 {result.resultId}；媒体文件目录：{result.downloadDir||'暂无'}</small></details><Button onClick={()=>chrome.tabs.create({url:chrome.runtime.getURL('data.html')+'?id='+encodeURIComponent(result.resultId)}).catch(fail)}>查看完整数据表</Button><Button onClick={()=>go(async()=>{const bytes=await readResultBytes(native,result.resultId);downloadBlob(new Blob([bytes],{type:'application/json'}),'yunmi-results.json')})}>导出完整结果</Button></>}</aside>

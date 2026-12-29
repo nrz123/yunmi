@@ -105,11 +105,10 @@ async function* pages(adapter,list,config,signal,onPage,onStop=()=>{},web) {
         yield current.targets.slice(skip)
         if (n===config.maxPages) return
         if (page!==adapter.page) throw Error('子流程已切换页面，请在翻页前返回列表')
-        current=await advance(page,list,config,current.signature,signal,n<=web?.replayThrough)
-        if (current==='stalled') {
-            if (n<web?.replayThrough) throw Error('未能恢复到断点所在页，已保留原进度')
-            return onStop('stalledList')
-        }
+        // A partly read page cannot have triggered its next action yet.
+        const replay=n<web?.replayThrough || (n===web?.replayThrough && skip===current.targets.length)
+        current=await advance(page,list,config,current.signature,signal,replay)
+        if (current==='stalled') return onStop('stalledList')
     }
 }
 

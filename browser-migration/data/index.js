@@ -46,7 +46,14 @@ async function history(){
  if(state.result&&Array.from(select.options).some(o=>o.value===state.result.id))select.value=state.result.id
  $('historyCount').textContent='历史结果 '+r.total+' 次'
 }
+function setResultId(id){
+ const url=new URL(location.href)
+ if(id)url.searchParams.set('id',id)
+ else url.searchParams.delete('id')
+ window.history.replaceState(null,'',url.href)
+}
 function clearResult(){
+ setResultId(null)
  state.allRows=null;state.result=null;state.revision=null;state.hasMedia=false;state.cols=[];state.selected.clear();state.page=0;editing=null
  $('search').value='';$('field').replaceChildren(new Option('所有字段',''));$('history').value=''
  $('resultInfo').textContent='尚未选择结果';$('media').textContent=''
@@ -60,6 +67,7 @@ async function load(id){
  const hash=await crypto.subtle.digest('SHA-256',raw)
  state.revision=Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('')
  display(r)
+ setResultId(id)
  if(Array.from($('history').options).some(o=>o.value===id))$('history').value=id
  status(r.partial?'未完成的采集快照，重跑可能产生重复记录':'已读取 '+r.rows.length+' 条完整数据')
 }
@@ -144,7 +152,15 @@ $('analyze').onclick=()=>{if(state.result)chrome.tabs.create({url:chrome.runtime
 $('reload').onclick=()=>action(history)
 $('historyPrev').onclick=()=>action(async()=>{state.historyOffset=Math.max(0,state.historyOffset-historySize);await history()})
 $('historyNext').onclick=()=>action(async()=>{state.historyOffset+=historySize;await history()})
-$('history').onchange=()=>{const id=$('history').value;if(id)action(()=>load(id))}
+$('history').onchange=()=>action(async()=>{
+ const id=$('history').value
+ if(!id){clearResult();status('请选择历史采集结果');return}
+ try{await load(id)}
+ catch(error){
+  $('history').value=state.result?.id||''
+  throw error
+ }
+})
 $('combine').onclick=()=>action(()=>state.result.batches?load(state.singleId):combine())
 $('distinct').onclick=()=>action(async()=>{
  const result=state.result
@@ -176,8 +192,6 @@ $('deleteResult').onclick=()=>action(async()=>{
  const r=await native({type:'deleteResult',id,revision:state.revision})
  if(r.deleted!==true||r.resultId!==id)throw Error('本地服务未确认删除')
  clearResult()
- const url=new URL(location.href)
- if(url.searchParams.get('id')===id){url.searchParams.delete('id');window.history.replaceState(null,'',url.href)}
  state.historyOffset=0
  await history()
  status('已删除整次采集结果'+(state.historyTotal?'，请选择其他历史结果':'，暂无历史采集结果'))
