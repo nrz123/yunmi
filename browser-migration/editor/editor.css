@@ -57,7 +57,10 @@ header .ant-input{flex:1 1 150px;max-width:340px;min-width:90px}
 .workspace aside .ant-btn{margin:2px}
 .schedule-status{display:flex;align-items:center;gap:8px;padding:6px 12px;background:#e7f6ef;color:#146340;font-size:13px}
 .schedule-status span{flex:1;overflow-wrap:anywhere}
+.task-manager .task-search{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.task-search .ant-input-search{flex:1 1 190px;max-width:360px}
 .task-manager table{table-layout:fixed}
+.task-manager .ant-btn-sm{padding-inline:4px}
 .task-manager .task-name{overflow-wrap:anywhere}
 .task-manager .task-name .ant-btn-link{height:auto;max-width:100%;padding:0;text-align:left;white-space:normal}
 .task-manager .task-name small{display:block;color:#667085}

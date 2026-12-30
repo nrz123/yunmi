@@ -105,7 +105,7 @@ export default function TaskManager({open,onOpen,onClose,onLoad,onChanged,editor
   const job=jobs[t.id]
   return <div className="task-name">
    <Button type="link" aria-label={t.name} disabled={busy||editorBusy||t.error} onClick={()=>load(t)}>{t.name}</Button>
-   <small>{t.updatedAt?new Date(t.updatedAt).toLocaleString():'—'}</small>
+   <small>{t.updatedAt?new Date(t.updatedAt).toLocaleString('zh-CN',{dateStyle:'short',timeStyle:'short',hour12:false}):'—'}</small>
    {job&&<div role={job.error?'alert':'status'}>{job.text}<ChatReport stats={job.stats}/></div>}
   </div>
  }},{title:'操作',width:182,render:(_,t)=>{
@@ -122,17 +122,16 @@ export default function TaskManager({open,onOpen,onClose,onLoad,onChanged,editor
  return <>
  {!open&&active.length>0&&<div className="schedule-status"><span>任务管理 · {active.length} 个任务运行中</span><Button size="small" onClick={onOpen}>查看运行</Button></div>}
  <Modal open={open} title="本地任务管理" width={780} className="task-manager" footer={null} closable={!busy} maskClosable={!busy} keyboard={!busy} onCancel={()=>{if(!busy)onClose()}}>
-  <Space wrap style={{marginBottom:12}}>
-   <Input.Search value={query} onChange={e=>setQuery(e.target.value)} onSearch={q=>act(()=>refresh(1,q))} placeholder="搜索任务名称或编号" enterButton="搜索"/>
-   <Button disabled={busy} onClick={()=>act(()=>refresh())}>刷新</Button>
+  <div className="task-search">
+   <Input.Search allowClear value={query} onChange={e=>setQuery(e.target.value)} onSearch={q=>act(()=>refresh(1,q))} placeholder="搜索任务名称或编号" enterButton="搜索"/>
    <Button disabled={busy} onClick={()=>input.current.click()}>导入任务</Button>
    <input hidden ref={input} type="file" aria-label="导入本地任务文件" accept={taskFiles} onChange={e=>{
     const file=e.target.files?.[0];e.target.value='';if(file)importTask(file)
    }}/>
-  </Space>
+  </div>
   {active.length>0&&<p>关闭此窗口后继续采集，关闭或刷新编辑器会停止任务。</p>}
   {pinned.length>0&&<Table size="small" rowKey="id" columns={cols} dataSource={pinned} pagination={false} showHeader={false}/>}
-  <Table size="small" rowKey="id" columns={cols} dataSource={rows} pagination={{current:page,pageSize:size,total,showSizeChanger:false,onChange:p=>act(()=>refresh(p))}}/>
+  <Table size="small" rowKey="id" columns={cols} dataSource={rows} pagination={{current:page,pageSize:size,total,showSizeChanger:false,hideOnSinglePage:true,onChange:p=>act(()=>refresh(p))}}/>
  </Modal>
  <Modal open={!!rename&&open} title="重命名任务" onCancel={()=>setRename(null)} confirmLoading={busy} onOk={()=>act(async()=>{
   const r=await native({type:'renameTask',id:rename.id,name})
