@@ -85,7 +85,7 @@ async function main(){
   report.push(outcome)
   // Exercise Chrome's production codecs on our own local, unencrypted fixture.
   await require('./mse-mp4.cjs').verifyMp4('chrome')
-  const media={name:'local-mse-h264-aac',pages:2,decodedFramesPerPage:30,status:'PASS'}
+  const media={name:'local-mse-h264-aac',pages:2,decodedFramesPerPage:30,verifiedToneHz:220,status:'PASS'}
   console.log(JSON.stringify(media))
   report.push(media)
   fs.writeFileSync('live-migration-results.json',JSON.stringify(report,null,2))

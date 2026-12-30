@@ -2,6 +2,16 @@ const assert=require('node:assert/strict')
 const http=require('node:http'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path')
 const {ffmpeg}=require('../mse-capture.cjs')
 
+// Decoding the file and counting rising zero crossings catches a wrong
+// sample rate, a lost second clip, and a wrong default language track.
+function tone(pcm,start,expected){
+ const first=Math.round(48000*start)
+ let rises=0
+ for(let i=first;i<first+24000;i++)
+  if(pcm.readInt16LE(i*2)<=0&&pcm.readInt16LE(i*2+2)>0)rises++
+ assert.ok(Math.abs(2*rises-expected)<=4,'expected '+expected+' Hz, measured '+(2*rises))
+}
+
 // Installed Chrome exercises H.264/AAC, bundled Chromium exercises VP9/Opus.
 async function verifyMp4(channel){
  const {videoOrigin}=require('../media-origin.cjs')
@@ -65,6 +75,13 @@ async function verifyMp4(channel){
    assert.match(info,channel==='chrome'?/Video: h264/:/Video: vp9/)
    assert.match(info,channel==='chrome'?/Audio: aac/:/Audio: opus/)
    assert.match(info,/frame=\s*30\b/)
+   const raw=path.join(tmp,'decoded.pcm')
+   await ffmpeg(['-hide_banner','-xerror','-i',path.join(os.homedir(),field.value),
+    '-map','0:a:0','-ac','1','-ar','48000','-f','s16le','-y',raw])
+   const pcm=await fs.readFile(raw)
+   assert.ok(Math.abs(pcm.length/96000-3)<0.1,'audio duration '+pcm.length/96000)
+   tone(pcm,0.25,220)
+   tone(pcm,2.25,220)
   }
  }finally{
   if(prev===undefined)delete process.env.YUNMI_NATIVE_CHANNEL
@@ -74,4 +91,4 @@ async function verifyMp4(channel){
   for(const folder of [dir,tmp])await fs.rm(folder,{recursive:true,force:true})
  }
 }
-module.exports={verifyMp4}
+module.exports={verifyMp4,tone}

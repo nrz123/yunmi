@@ -2,6 +2,15 @@
 
 This branch replaces Electron's embedded WebContentsView and IPC bridge with a Chrome extension UI plus a local Native Messaging runner. The original Electron application and its `src/browser.js` task JSON remain unchanged on the main branch. The extension is not an iframe browser: it controls the user's real Chrome tab for element selection/preview and launches a separate, isolated Chrome context for task execution (visible by default; optional headless mode).
 
+## 0.8.4 · 分段视频的声音修复
+
+更新本地服务和扩展后，重新运行原任务即可。旧文件保留，修复只作用于新采集的网页 MSE 视频。无需新增操作。网页直链、普通 Blob 和 Telegram 原文件继续按原样保存。
+
+- 依据播放器仍在使用的缓冲区选择音轨。浏览器提供音轨选择信息时优先使用已启用的音轨，多个可用音轨无法区分时默认播放第一条。
+- 按浏览器的实际缓冲起点保留音画时间差。MP4 的 HE-AAC 和 HE-AAC v2 转为 AAC-LC，避免部分播放器误读音频格式。
+- 对同一音轨里带独立文件头、时间戳重置的连续片段，按播放器时间重新拼接声音。每条音轨最多处理 16 个这类独立片段。普通数据分片不受此数目限制。无法确定顺序或发现缺段时会提示失败。
+- 视频画面保留原始编码。需修复的音频会重新编码，音质可能有轻微变化。
+
 ## 0.8.3 · 恢复原版的分段视频采集流程
 
 同时更新扩展和本地服务，运行 `npm.cmd run build:editor` 后重新加载扩展，刷新已打开的目标网页。若旧任务的 XPath 指向会消失的封面或播放按钮，请重新点选一次视频。
@@ -12,7 +21,7 @@ This branch replaces Electron's embedded WebContentsView and IPC bridge with a C
 4. 普通 Blob 可以直接读取。对于分段视频（MSE），单一网站的任务会在运行前显示网站地址，确认有权保存后开始采集。多个网站或跳转到其他网站时，在 **工具 → 浏览器设置 → MSE 视频网站** 填写实际播放页的网站源，如 `https://example.com`。每次仅启用一个网站，编辑预览不会启动播放。
 5. Telegram 需勾选 **提取字段与附件 → 下载附件**。对视频及视频留言按内容识别扩展名，缺少文件后缀也可识别 MP4、WebM 等格式。已采过的增量消息不会自动重新下载。
 
-任务浏览器在站点脚本执行前接入原版的 `URL.createObjectURL → MediaSource.addSourceBuffer → SourceBuffer.appendBuffer` 调用链。播放尚未结束时，程序静音启动所选播放器，每秒检查一次当前连续的缓冲区。缓冲末端推进超过 2 秒时，向前跳到末端前 2 秒。已完整载入并结束的媒体可以直接合并。正在播放的媒体等到播放结束并核对各轨道覆盖范围，再由 FFmpeg 使用 `-c copy` 合并。全程不重新编码。播放器需要点击页面按钮才能创建时，请在采集节点前增加点击操作。
+任务浏览器在站点脚本执行前接入原版的 `URL.createObjectURL → MediaSource.addSourceBuffer → SourceBuffer.appendBuffer` 调用链。播放尚未结束时，程序静音启动所选播放器，每秒检查一次当前连续的缓冲区。缓冲末端推进超过 2 秒时，向前跳到末端前 2 秒。已完整载入并结束的媒体可以直接合并。正在播放的媒体等到播放结束并核对各轨道覆盖范围，再由 FFmpeg 合并。播放器需要点击页面按钮才能创建时，请在采集节点前增加点击操作。
 
 音视频分轨写入临时文件，每页等待写入的分段最多 64 MiB，单个视频输入上限 1 GiB、最长采集 2 小时。连续 60 秒没有新分段、缺段或播放失败会标记该字段并清理临时文件，后续字段可继续采集。普通直链与 Telegram 附件上限均为 100 MiB，普通 Blob 为 20 MiB。超过 100 MiB 的文件请打开媒体文件夹，用本地播放器查看。暂不支持直播、跨域框架、Worker 创建的 MediaSource、受保护内容及从 HLS/DASH 播放列表直接重建视频。
 
@@ -230,10 +239,10 @@ In the data manager, choose a historical result and click 删除整次采集结�
 ## Video collection (0.3.13)
 In editing mode select a video, source element or wrapper containing a video and click 采集视频, or set an extraction field to 抓取视频. Running the task saves ordinary downloadable video/audio files by content hash in Downloads/Yunmi/<task-id>. Common direct formats, normal HTTP redirects and ordinary document-accessible Blob files are supported; direct files are limited to 100 MiB, ordinary Blobs to 20 MiB. The result marks failed fields and the data manager can open the media folder. MediaSource collection uses the exact site confirmed when starting the task. Protected streams and HLS/DASH playlist reconstruction are excluded. Download limits are checked after Playwright receives a direct HTTP response, not a hard network-memory cap. Videos requiring a separate browser login need authorized cookies configured in the task.
 
-## Authorized MSE collection (0.8.3)
+## Authorized MSE collection (0.8.4)
 The editor derives one exact HTTP(S) origin for a single-site VIDEO task. A manual site in browser settings takes precedence. Confirm the displayed site and your permission to save its clear media. The native runner checks that origin against the saved task before installing the hook in the top-level task document.
 
-The original `src/preload.js` playback and `src/main.js` track-writing steps run in the isolated browser and local runner respectively. The player advances to two seconds before the current buffered end, never across a gap. Only successful appends are drained to disk. Completion requires a finished player or a fully preloaded ended source plus continuous track coverage. FFmpeg remuxes MP4 or WebM without transcoding. Limits are 64 MiB queued per page, 1 GiB input per capture, 60 seconds without new data and two hours total. Cancellation, unsupported timeline edits, EME signals and common encryption markers stop export. This guard is not a universal encryption detector. Worker-based MSE, cross-origin frames, DRM and live streams are outside this path.
+The original `src/preload.js` playback and `src/main.js` track-writing steps run in the isolated browser and local runner respectively. The player advances to two seconds before the current buffered end, never across a gap. Only successful appends are drained to disk. Completion requires a finished player or a fully preloaded ended source plus continuous track coverage. FFmpeg keeps the original video and uses the active buffers and their start times. HE-AAC audio is converted to AAC-LC for playback compatibility. Audio files with distinct local clocks can be rejoined and encoded on the observed timeline (up to 16 adjacent files per audio buffer). Other audio is copied by default. Limits are 64 MiB queued per page, 1 GiB input per capture, 60 seconds without new data and two hours total. Cancellation, unsupported timeline edits, EME signals and common encryption markers stop export. This guard is not a universal encryption detector. Worker-based MSE, cross-origin frames, DRM and live streams are outside this path.
 
 ## Wrap existing workflow nodes (0.3.15)
 Select an existing Open Page node and click Session List in Auto insert mode: the editor now wraps the selected node in a new CookieAction, preserving all its existing descendants. The insert-position menu also has 外层包裹（容器） for explicit wrapping with any supported container node. Dragging Session List from the palette onto an Open Page node performs the same wrap. The wrapper is inserted at the original node's position; sibling order is unchanged.

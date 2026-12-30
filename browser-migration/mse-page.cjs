@@ -15,6 +15,10 @@ function installMseCapture({origin,limit=64*1024*1024}){
   if(keys)block()
   return Reflect.apply(setMediaKeys,this,arguments)
  }
+ function audioHeader(bytes,type){
+  if(type==='audio/mp4')return bytes.length>=8&&String.fromCharCode(...bytes.subarray(4,8))==='ftyp'
+  return bytes[0]===0x1a&&bytes[1]===0x45&&bytes[2]===0xdf&&bytes[3]===0xa3
+ }
  function track(source,record){
   // Preserve the original per-source HE-AAC fallback for legacy players.
   // Leave the browser's static codec probe untouched.
@@ -25,7 +29,8 @@ function installMseCapture({origin,limit=64*1024*1024}){
    if(this!==source)return buffer
    const type=String(mime).split(';')[0].trim().toLowerCase()
    if(!/^(video|audio)\/(mp4|webm)$/.test(type)||record.tracks.length>=4){discard(record,'MSE_UNSUPPORTED_TRACK');return buffer}
-   const t={type,parts:[],size:0,sent:0,pending:null,through:0}
+   const heAAC=type.endsWith('/mp4')&&/mp4a\.40\.(5|29)\b/i.test(mime)
+   const t={type,buffer,heAAC,parts:[],size:0,sent:0,pending:null,start:null,through:0,clips:[]}
    record.tracks.push(t)
    const append=buffer.appendBuffer
    buffer.appendBuffer=function(data){
@@ -45,11 +50,25 @@ function installMseCapture({origin,limit=64*1024*1024}){
    }
    buffer.addEventListener('updateend',()=>{
     if(!t.pending||record.error)return
+    // A standalone audio file can start a new local clock in this same
+    // SourceBuffer. A normal media fragment (moof/Cluster) is not a new file.
+    if(type.startsWith('audio/')&&t.through&&audioHeader(t.pending,type)){
+     const time=buffer.mode==='sequence'?t.through:buffer.timestampOffset
+     if(time>0){
+      if(t.clips.length>=15||Math.abs(time-t.through)>0.1)return discard(record,'MSE_AUDIO_TIMELINE')
+      t.clips.push({at:t.size,time})
+     }
+    }
     t.parts.push(t.pending)
     t.size+=t.pending.byteLength
     t.pending=null
     if(Number.isFinite(source.duration))record.duration=Math.max(record.duration,source.duration)
     const ranges=buffer.buffered
+    if(ranges.length&&t.start===null){
+     t.start=ranges.start(0)
+     // Allow deliberate leading silence but keep rejecting a missing prefix.
+     if(Math.abs(t.start-buffer.timestampOffset)<0.1)t.through=t.start
+    }
     for(let i=0;i<ranges.length;i++){
      if(ranges.start(i)>t.through+0.1)break
      t.through=Math.max(t.through,ranges.end(i))
@@ -69,7 +88,10 @@ function installMseCapture({origin,limit=64*1024*1024}){
    }
    return buffer
   }
-  source.addEventListener('sourceended',()=>{record.ended=true})
+  source.addEventListener('sourceended',()=>{
+   record.ended=true
+   record.active=Array.from(source.activeSourceBuffers)
+  })
   source.addEventListener('sourceopen',()=>{record.ended=false})
   source.addEventListener('sourceclose',()=>{if(!record.ended)discard(record,'MSE_SOURCE_CLOSED')})
  }
@@ -96,16 +118,25 @@ function installMseCapture({origin,limit=64*1024*1024}){
   if(!r)return {known:false}
   if(protectedPage||Array.from(document.querySelectorAll('video,audio')).some(v=>v.mediaKeys))block()
   if(r.error)return {known:true,error:r.error}
-  const tracks=r.tracks.map(t=>({type:t.type,size:t.size}))
+  // Keep the original indices while draining. A player can retire a
+  // language track and replace it before extraction starts.
+  const active=r.source.readyState==='closed'&&r.ended?r.active:Array.from(r.source.activeSourceBuffers)
+  const tracks=r.tracks.map(t=>{
+   const {type,size,buffer,start,heAAC,clips}=t
+   const enabled=active.includes(buffer)&&buffer.audioTracks?.length?
+    Array.from(buffer.audioTracks).findIndex(a=>a.enabled):undefined
+   return {type,size,start,heAAC,clips,enabled,active:active.includes(buffer)}
+  })
   const attached=v=>v.isConnected&&(v.currentSrc||v.src)===url
   const player=r.playback?.player || Array.from(document.querySelectorAll('video,audio')).find(attached)
   // A preloaded, closed stream needs no playback. Once we have started
   // a player, let it reach its own ended event, as in the original preload.
   const finished=player?.ended||r.playback?.ended||(!r.playback&&r.source.readyState==='ended')
-  const complete=tracks.length>0 && r.tracks.every(t=>t.size>0&&!t.pending)
-  if(finished&&complete){
+  const playing=r.tracks.filter((_,i)=>tracks[i].active)
+  if(finished&&!playing.length)return {known:true,error:'MSE_INCOMPLETE'}
+  if(finished&&playing.every(t=>t.size>0&&!t.pending)){
    if(Number.isFinite(r.source.duration))r.duration=Math.max(r.duration,r.source.duration)
-   if(!(r.duration>0)||r.tracks.some(t=>t.through+0.3<r.duration))discard(r,'MSE_INCOMPLETE')
+   if(!(r.duration>0)||playing.some(t=>t.through+0.3<r.duration))discard(r,'MSE_INCOMPLETE')
    return {known:true,ready:!r.error,error:r.error,tracks}
   }
   if(advance && !finished){

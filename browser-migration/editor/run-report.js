@@ -11,6 +11,7 @@ export function scheduleNote({missed,partial}) {
     return (missed?' · 连接失败 '+missed+' 轮':'')+(partial?' · 部分会话跳过 '+partial+' 轮':'')
 }
 export function progressText(p) {
+    if (p.media==='audio') return '正在按播放顺序修复分段音频'
     if (p.media==='mux') return '正在合并音视频轨道'
     if (p.media==='mse') return '正在采集音视频分段 · 已写入 '+(p.bytes/1048576).toFixed(1)+' MiB'
     if (p.media==='download') return '正在保存视频文件'
