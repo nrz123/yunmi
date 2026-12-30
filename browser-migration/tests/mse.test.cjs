@@ -85,3 +85,109 @@ test('separate clear WebM audio and video tracks are both present in the playabl
  const info=await ffmpeg(['-hide_banner','-xerror','-i',path.join(root,field.value),'-map','0:v','-map','0:a','-f','null','-'])
  assert.match(info,/Video: vp8/);assert.match(info,/Audio: opus/)
 })
+
+async function player(t,html){
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'yunmi-player-'))
+ const a=new ChromeAdapter()
+ t.after(async()=>{await a.close();await fs.rm(root,{recursive:true,force:true})})
+ await a.start({headless:true,channel:'',mseOrigin:'http://localhost'})
+ a.assetDir=root
+ await a.page.route('http://localhost/**',r=>r.fulfill({contentType:'text/html',body:html}))
+ await a.open('http://localhost',{waitSeconds:0})
+ return a
+}
+
+test('original preload route plays only the selected MSE player and advances to two seconds before the buffered end',{timeout:30000},async t=>{
+ const a=await player(t,'<video id="other"></video><video id="target" loop></video>')
+ const file=path.join(a.assetDir,'input.webm')
+ await ffmpeg(['-hide_banner','-loglevel','error','-f','lavfi','-i','color=c=red:s=64x64:r=10:d=8',
+  '-c:v','libvpx','-deadline','realtime','-g','40','-cluster_time_limit','3999','-f','webm','-live','1',file])
+ const bytes=await fs.readFile(file)
+ const split=bytes.lastIndexOf(Buffer.from('1f43b675','hex'))
+ assert.ok(split>bytes.indexOf(Buffer.from('1f43b675','hex')))
+ const parts=[bytes.subarray(0,split),bytes.subarray(split)].map(b=>b.toString('base64'))
+ await a.page.evaluate(async parts=>{
+  const v=document.querySelector('#target'),source=new MediaSource()
+  const opened=new Promise(resolve=>source.onsourceopen=resolve)
+  v.src=URL.createObjectURL(source)
+  await opened
+  URL.revokeObjectURL(v.src)
+  if(source.isTypeSupported('audio/mp4; codecs="mp4a.40.5"')||!source.isTypeSupported('video/webm; codecs="vp8"'))
+   throw Error('legacy source codec check failed')
+  const sb=source.addSourceBuffer('video/webm; codecs="vp8"')
+  source.duration=8
+  const append=data=>new Promise(resolve=>{
+   sb.onupdateend=resolve
+   const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0))
+   const padded=new Uint8Array(bytes.length+32)
+   padded.set(bytes,16)
+   sb.appendBuffer(padded.subarray(16,-16))
+   padded.fill(0)
+  })
+  window.events=[]
+  v.onplay=async()=>{events.push('play');await append(parts[0])}
+  v.onended=()=>events.push('ended')
+  v.onseeking=async()=>{
+   if(events.length!==1)return
+   events.push(v.currentTime)
+   await append(parts[1])
+   source.endOfStream()
+  }
+ },parts)
+ const fields=[{key:'video',type:'VIDEO',XPath:'//*[@id="target"]'}]
+ await a.extract(fields)
+ assert.deepEqual(await a.page.evaluate(()=>events),[],'preview must not start playback')
+ a.mseWaitMs=4500
+ const [[f]]=await run([{nodeName:'ExtractDataAction',List:fields}],a)
+ assert.equal(f.mediaMethod,'mse',f.mediaError)
+ const state=await a.page.evaluate(()=>({events,paused:other.paused,loop:target.loop,muted:target.muted}))
+ assert.equal(state.paused,true);assert.equal(state.loop,true);assert.equal(state.muted,false)
+ assert.equal(state.events[0],'play');assert.equal(state.events.at(-1),'ended');assert.ok(Math.abs(state.events[1]-2)<0.3,JSON.stringify(state))
+ const info=await ffmpeg(['-hide_banner','-xerror','-i',path.join(a.assetDir,f.value),'-f','null','-'])
+ assert.match(info,/frame=\s*80\b/)
+ // An early endOfStream shrinks duration. It cannot make half the movie complete.
+ await a.page.evaluate(async data=>{
+  const source=new MediaSource()
+  const opened=new Promise(resolve=>source.onsourceopen=resolve)
+  target.src=URL.createObjectURL(source)
+  await opened
+  const sb=source.addSourceBuffer('video/webm; codecs="vp8"')
+  source.duration=8
+  const appended=new Promise(resolve=>sb.onupdateend=resolve)
+  sb.appendBuffer(Uint8Array.from(atob(data),c=>c.charCodeAt(0)))
+  await appended
+  source.endOfStream()
+ },parts[0])
+ const [[incomplete]]=await run([{nodeName:'ExtractDataAction',List:fields}],a)
+ assert.equal(incomplete.mediaError,'MSE_INCOMPLETE')
+ assert.deepEqual((await fs.readdir(a.assetDir)).sort(),['input.webm',f.value].sort())
+})
+
+test('a stalled or cancelled player stops cleanly without blocking the next field',async t=>{
+ const a=await player(t,'<video loop></video><span>next field</span>')
+ const attach=()=>a.page.evaluate(async()=>{
+  const source=new MediaSource()
+  const url=URL.createObjectURL(source)
+  const opened=new Promise(resolve=>source.onsourceopen=resolve)
+  document.querySelector('video').src=url
+  await opened
+  source.addSourceBuffer('video/webm; codecs="vp8"')
+  return url
+ })
+ await attach()
+ a.mseWaitMs=750
+ const [[f,next]]=await run([{nodeName:'ExtractDataAction',List:[
+  {key:'v',type:'VIDEO',XPath:'//video'},{key:'text',type:'Text',XPath:'//span'}
+ ]}],a)
+ assert.equal(f.mediaError,'MSE_INCOMPLETE')
+ assert.equal(next.value,'next field')
+ assert.deepEqual(await a.page.locator('video').evaluate(v=>[v.paused,v.loop,v.muted]),[true,true,false])
+ const url=await attach()
+ const controller=new AbortController()
+ a.signal=controller.signal
+ a.onProgress=()=>controller.abort()
+ await assert.rejects(a.downloadMedia(url),/TASK_CANCELLED/)
+ assert.deepEqual(await fs.readdir(a.assetDir),[])
+})
+
+test('the confirmed task origin captures separate MP4 tracks on consecutive pages before site code runs',{timeout:60000},()=>require('./mse-mp4.cjs').verifyMp4(''))

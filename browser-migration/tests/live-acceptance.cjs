@@ -83,8 +83,13 @@ async function main(){
   const outcome={name:'resume-books',saved:25,added,count:rows.length,unique,status:success?'PASS':'FAIL'}
   console.log(JSON.stringify(outcome))
   report.push(outcome)
+  // Exercise Chrome's production codecs on our own local, unencrypted fixture.
+  await require('./mse-mp4.cjs').verifyMp4('chrome')
+  const media={name:'local-mse-h264-aac',pages:2,decodedFramesPerPage:30,status:'PASS'}
+  console.log(JSON.stringify(media))
+  report.push(media)
   fs.writeFileSync('live-migration-results.json',JSON.stringify(report,null,2))
-  assert.ok(report.length===8&&report.every(r=>r.status==='PASS'),'Live test did not satisfy expected counts; inspect report')
+  assert.ok(report.length===9&&report.every(r=>r.status==='PASS'),'Live test did not satisfy expected counts; inspect report')
  }finally{await adapter.close()}
 }
 main().catch(e=>{console.error(e);fs.writeFileSync('live-migration-results.json',JSON.stringify(report,null,2));process.exitCode=1})

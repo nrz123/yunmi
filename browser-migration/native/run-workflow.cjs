@@ -1,3 +1,4 @@
+const {videoOrigin}=require('../media-origin.cjs')
 const os = require('node:os')
 const path = require('node:path')
 const {prepareProgress}=require('./web-resume.cjs')
@@ -14,6 +15,9 @@ async function runWorkflow(saved, task, confirmation, context) {
     if (!Array.isArray(task?.steps)) throw Error('INVALID_WORKFLOW')
     profiles.validateProfileWorkflow(task)
     const {web,telegram} = sources(task.steps)
+    const mseOrigin=confirmation.confirmMseOrigin || ''
+    if (mseOrigin && mseOrigin!==videoOrigin(task)) throw Error('视频采集网站已变更，请重新确认')
+    context={...context,mseOrigin}
     if (confirmation.resume && (!web || telegram.length)) throw Error('该任务不支持续采')
     if (web && task.profileId && confirmation.confirmProfileId !== task.profileId)
         throw Error('请在完整编辑器中明确确认使用专用会话')
@@ -69,7 +73,7 @@ async function execute(saved,task,web,session,context) {
             adapter=new ChromeAdapter()
             await adapter.start({headless:Boolean(task.headless)||process.env.CI==='true',
                 channel:process.env.YUNMI_NATIVE_CHANNEL??'chrome', proxy:task.proxy,
-                mseOrigin:task.mseOrigin, profileDir:lease?.profileDir})
+                mseOrigin:context.mseOrigin, profileDir:lease?.profileDir})
             adapter.signal = signal
             adapter.onProgress = onProgress
             adapter.assetDir = downloadDir

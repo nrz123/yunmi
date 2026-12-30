@@ -152,6 +152,16 @@ test('editor chooses a Telegram source, previews, runs twice and exports without
     await click('从头运行')
     await page.getByRole('status').filter({hasText:'已完成 5 条记录'}).waitFor()
     assert.equal(runs.at(-1).resume,undefined)
+    assert.equal(runs.at(-1).confirmMseOrigin,undefined)
+    task.steps[0].steps[0].List[0].type='VIDEO'
+    await dispatch({type:'saveWorkflow',name:'分段视频测试',task})
+    await choose('任务','任务管理')
+    await click('分段视频测试')
+    const dialog=page.waitForEvent('dialog')
+    await click('运行任务')
+    assert.match((await dialog).message(),/https:\/\/example.com 自动播放/)
+    await page.getByRole('status').filter({hasText:'已完成 5 条记录'}).waitFor()
+    assert.equal(runs.at(-1).confirmMseOrigin,'https://example.com')
     await choose('任务','新建网页任务')
     await page.evaluate(()=>{
         const event={addListener(){},removeListener(){}}

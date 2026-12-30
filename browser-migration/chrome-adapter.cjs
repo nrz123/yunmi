@@ -3,18 +3,12 @@ const {checkPage}=require('./page-state.cjs')
 const {retryAfter}=require('./recovery.cjs')
 const {chromium} = require('playwright')
 const path = require('node:path')
-const {normalizeCaptureOrigin,installMseCapture,collectMse}=require('./mse-capture.cjs')
-function normalizeUrl(value){
-    let text=String(value||'').trim()
-    if(!text||(/^[a-z][a-z0-9+.-]*:\/\//i.test(text)&&!/^https?:\/\//i.test(text)))throw Error('INVALID_URL')
-    if(!/^https?:\/\//i.test(text))text='https://'+text
-    const url=new URL(text)
-    if(!['http:','https:'].includes(url.protocol)||url.username||url.password)throw new Error('INVALID_URL')
-    return url.href
-}
+const {installMseCapture,collectMse}=require('./mse-capture.cjs')
+const {normalizeUrl,normalizeCaptureOrigin}=require('./media-origin.cjs')
 class ChromeAdapter {
     async start({headless=false,channel='chrome',proxy,mseOrigin,profileDir}={}) {
         this.mseOrigin=normalizeCaptureOrigin(mseOrigin)
+        this.mseResults=new Map()
         const launch={headless}
         if(channel)launch.channel=channel
         if(proxy){

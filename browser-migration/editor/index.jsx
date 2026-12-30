@@ -1,3 +1,4 @@
+import {videoOrigin,normalizeCaptureOrigin} from '../media-origin.cjs'
 import {mediaMessage} from '../media-message.cjs'
 import {backgroundCommand,ScheduleStatus} from './TelegramSchedule.jsx'
 import Toolbar from './Toolbar.jsx'
@@ -345,8 +346,9 @@ function App({initialTabId}){
   if(profile?.busy)throw Error('请先关闭正在使用的专用浏览器')
   let description=web?'确认运行完整任务？其中可能包含点击、输入或提交操作。':'确认运行完整任务？'
   if(schedule)description='立即运行并在每轮结束 '+schedule.minutes+' 分钟后再次采集，共 '+schedule.rounds+' 次。'+(schedule.background?'关闭编辑器后仍将运行，退出浏览器结束。':'关闭编辑器即停止。')
+  const capture=web?videoOrigin(root):''
   const notice=consent.text+(profile?'\n使用本地专用会话「'+profile.name+'」，任务操作会影响该会话。':'')+
-     (web&&root.mseOrigin?'\n已启用 '+root.mseOrigin+' 的未加密 MSE 视频采集。请确认拥有采集权限。':'')
+     (capture?'\n将在 '+capture+' 自动播放并推进所选分段视频。请确认有权保存这些未加密视频。':'')
   const info=saved&&web&&!telegram.length?(await native({type:'resumeInfo',id:saved,task:root})).resume:null
   const resume=info?await chooseResume(info,notice):false
   if (resume===null || (!info && !confirm(description+notice))) return
@@ -356,7 +358,7 @@ function App({initialTabId}){
   try {
    const {id,revision}=resume?{id:saved}:await save()
    if(schedule && !revision) throw Error('本地服务不支持定时采集，请更新后重试')
-   const request={type:'run',id,...(resume?{resume}:{}),...consent.request,...(profile?{confirmProfileId:profile.id}:{}),
+   const request={type:'run',id,...(capture?{confirmMseOrigin:capture}:{}),...(resume?{resume}:{}),...consent.request,...(profile?{confirmProfileId:profile.id}:{}),
     ...(schedule?{telegramScheduleRevision:revision}:{})}
    if(schedule?.background) {
     await backgroundCommand('start',{schedule,request,name})
@@ -448,7 +450,7 @@ function App({initialTabId}){
  }}/>
  <TaskManager open={manageTasks} onClose={()=>setManageTasks(false)} onLoad={t=>{loadTask(t,true);setManageTasks(false)}} onChanged={(action,t)=>{if(saved===t.id){if(action==='delete')setSaved(null);else if(action==='rename')setName(t.name)}}}/>
  <Modal title="输入文字" open={text!==null} onCancel={()=>setText(null)} onOk={()=>go(async()=>{await doOperation('text',text);setText(null)})}><Input value={text||''} onChange={e=>setText(e.target.value)}/></Modal>
- <Modal title="浏览器设置" open={settings} onCancel={()=>setSettings(false)} onOk={()=>go(async()=>{if(proxy){const u=new URL(proxy);if(!['http:','https:','socks5:'].includes(u.protocol))throw Error('代理仅支持 HTTP、HTTPS 或 SOCKS5')}let origin;if(mseOrigin.trim()){const u=new URL(mseOrigin.trim());if(!['http:','https:'].includes(u.protocol)||u.username||u.password||u.pathname!=='/'||u.search||u.hash)throw Error('请输入完整网站源地址，例如 https://example.com');origin=u.origin}root.mseOrigin=origin;root.proxy=proxy||undefined;root.headless=headless;redraw();setSettings(false)})}><p>代理仅作用于独立任务浏览器，不会更改当前 Chrome 的网络设置。</p><Input placeholder="代理服务器，例如 http://127.0.0.1:7890" value={proxy} onChange={e=>setProxy(e.target.value)}/><p style={{marginTop:12}}>MSE 视频采集（可选，仅授权的未加密媒体；留空关闭）</p><Space wrap><Input aria-label="MSE 授权网站" placeholder="https://example.com" value={mseOrigin} onChange={e=>setMseOrigin(e.target.value)}/><Button disabled={!url} onClick={()=>{try{setMseOrigin(new URL(url).origin)}catch{}}}>使用当前网站</Button></Space><Checkbox checked={headless} onChange={e=>setHeadless(e.target.checked)}>后台运行（不显示独立 Chrome 窗口）</Checkbox><p>会话节点可读取当前页面 Cookie（需主动点击添加），也可导入 JSON。遇到会话读取问题，请使用「工具 → 专用会话」。自定义 User-Agent 不执行，避免伪造浏览器身份。开发者工具使用 Chrome 原生 F12。</p></Modal>
+ <Modal title="浏览器设置" open={settings} onCancel={()=>setSettings(false)} onOk={()=>go(async()=>{if(proxy){const u=new URL(proxy);if(!['http:','https:','socks5:'].includes(u.protocol))throw Error('代理仅支持 HTTP、HTTPS 或 SOCKS5')}try{root.mseOrigin=normalizeCaptureOrigin(mseOrigin.trim())||undefined}catch{throw Error('请输入完整网站源地址，例如 https://example.com')}root.proxy=proxy||undefined;root.headless=headless;redraw();setSettings(false)})}><p>代理仅作用于独立任务浏览器，不会更改当前 Chrome 的网络设置。</p><Input placeholder="代理服务器，例如 http://127.0.0.1:7890" value={proxy} onChange={e=>setProxy(e.target.value)}/><p style={{marginTop:12}}>MSE 视频网站（单站任务留空自动识别，多站或跳转时填写播放器所在网站）</p><Space wrap><Input aria-label="MSE 授权网站" placeholder="https://example.com" value={mseOrigin} onChange={e=>setMseOrigin(e.target.value)}/><Button disabled={!url} onClick={()=>{try{setMseOrigin(new URL(url).origin)}catch{}}}>使用当前网站</Button></Space><Checkbox checked={headless} onChange={e=>setHeadless(e.target.checked)}>后台运行（不显示独立 Chrome 窗口）</Checkbox><p>会话节点可读取当前页面 Cookie（需主动点击添加），也可导入 JSON。遇到会话读取问题，请使用「工具 → 专用会话」。自定义 User-Agent 不执行，避免伪造浏览器身份。开发者工具使用 Chrome 原生 F12。</p></Modal>
  </main>
 }
 async function boot(){

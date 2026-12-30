@@ -127,7 +127,7 @@ async function dispatch(m,{signal,onProgress}={}){
             validate(task?.steps)
             profiles.validateProfileWorkflow(task)
             if(task.profileId)await profiles.getProfile(root,task.profileId)
-            if(task?.mseOrigin)require('../mse-capture.cjs').normalizeCaptureOrigin(task.mseOrigin)
+            if(task?.mseOrigin)require('../media-origin.cjs').normalizeCaptureOrigin(task.mseOrigin)
             if(task?.proxy){const proxy=new URL(task.proxy);if(!['http:','https:','socks5:'].includes(proxy.protocol))throw Error('UNSUPPORTED_PROXY_PROTOCOL')}
             const id=m.id||randomUUID()
             if(m.id)await read(id,'-task')
