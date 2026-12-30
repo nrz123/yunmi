@@ -2,6 +2,17 @@
 
 This branch replaces Electron's embedded WebContentsView and IPC bridge with a Chrome extension UI plus a local Native Messaging runner. The original Electron application and its `src/browser.js` task JSON remain unchanged on the main branch. The extension is not an iframe browser: it controls the user's real Chrome tab for element selection/preview and launches a separate, isolated Chrome context for task execution (visible by default; optional headless mode).
 
+## 0.9.0 · 从任务列表运行，导入原版任务
+
+更新同一分支的本地服务和扩展。在 `browser-migration` 目录执行 `npm.cmd run build:editor`，然后在 Chrome 扩展管理页重新加载并打开编辑器。如果注册路径和扩展 ID 没有变化，可以沿用现有注册。
+
+- **任务 → 任务管理 → 导入任务** 接受原版 `.kld` 和云觅 JSON。每次导入都会新建任务，保留编辑器草稿。原版文件使用文件名作为任务名。若要在编辑器中替换草稿，使用 **任务 → 导入任务文件**。
+- 点击任务名可载入编辑。点击同一行的 **运行** 可直接执行已保存版本。检查任务来源和操作范围后确认。可恢复的网页任务会提供继续或重跑选项。Telegram 任务沿用所选会话和已保存进度。
+- 任务进行中可关闭列表，点击 **查看运行** 返回。点击 **停止** 只停止该行。关闭或刷新编辑器会停止列表发起的前台任务。需要关闭编辑器后继续采集 Telegram 时，仍可使用编辑器中的后台定时采集。
+- **采集数据** 打开任务结果。**更多** 包含重命名、复制、导出和删除。导出原版 KLD 适用于旧版支持的网页流程。Telegram 和自动翻页或滚动采集请导出 JSON。
+- 导入导出不转移专用浏览器会话和 Telegram 账号、会话绑定。手动填写的 Cookie 组、输入内容和代理设置可能包含敏感信息，文件请妥善保管。导入前请确认文件来源。原版数据库和历史结果不会自动导入。
+- 文件选择器最多读取 2 MiB。导入 KLD 时去除样本文本和预览结果。保存时单条本地服务消息有 256 KiB 上限，超出时可拆分网址或会话列表。
+
 ## 0.8.4 · 分段视频的声音修复
 
 更新本地服务和扩展后，重新运行原任务即可。旧文件保留，修复只作用于新采集的网页 MSE 视频。无需新增操作。网页直链、普通 Blob 和 Telegram 原文件继续按原样保存。

@@ -57,3 +57,8 @@ test('stop on a cancellable host leaves the port open until the snapshot is writ
  await assert.rejects(p,/TASK_CANCELLED/)
  assert.equal(port.closed,1)
 })
+
+test('oversized UTF-8 workflow messages are rejected before opening a native port',async()=>{
+ const {runtime}=mock()
+ await assert.rejects(request({type:'saveWorkflow',task:{value:'例'.repeat(90000)}},{runtime}),/256 KiB/)
+})

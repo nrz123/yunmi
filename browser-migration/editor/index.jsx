@@ -1,11 +1,13 @@
-import {videoOrigin,normalizeCaptureOrigin} from '../media-origin.cjs'
+import {parseTask,readTaskFile,taskFiles,downloadTask} from './task-file.js'
+import {prepareRun} from './prepare-run.jsx'
+import {normalizeCaptureOrigin} from '../media-origin.cjs'
 import {mediaMessage} from '../media-message.cjs'
 import {backgroundCommand,ScheduleStatus} from './TelegramSchedule.jsx'
 import Toolbar from './Toolbar.jsx'
-import {repeat,validateTask,validateSchedule} from '../telegram/schedule.cjs'
-import {ResumeDetails,ChatReport,progressText,completionText,scheduleNote} from './run-report.js'
+import {repeat} from '../telegram/schedule.cjs'
+import {ChatReport,progressText,completionText,scheduleNote} from './run-report.js'
 import Pagination from './Pagination.jsx'
-import TelegramAction,{confirmSources} from './TelegramAction.jsx'
+import TelegramAction from './TelegramAction.jsx'
 import {sources,validate} from '../telegram/schema.cjs'
 import React,{useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
@@ -23,8 +25,8 @@ import WaitAction from '../../src/WaitAction.js'
 import EditAction from '../../src/EditAction.js'
 import PageAction from '../../src/PageAction.js'
 import QuitAction from '../../src/QuitAction.js'
-import {labels,groups,key,newNode,find,add,remove,move,relocate,wrap,ancestors,operation,normalize,portable} from './model.js'
-import {native,pageCommand,download,downloadBlob} from './bridge.js'
+import {labels,groups,key,newNode,find,add,remove,move,relocate,wrap,ancestors,operation,normalize} from './model.js'
+import {native,pageCommand,downloadBlob} from './bridge.js'
 import {readResultBytes} from '../data/result-reader.cjs'
 import TaskManager from './TaskManager.jsx'
 import ProfileManager from './ProfileManager.jsx'
@@ -32,22 +34,6 @@ import pickerSession from '../extension/picker-session.js'
 import {sessionOrigins} from './session-permissions.cjs'
 import {diagnoseEmptySession} from './session-diagnostics.cjs'
 const panels={TelegramAction,NavigateAction,CookieAction,ClickAction,EnterTextAction,ExtractDataAction,LoopAction,BranchAction,WaitAction,EditAction,PageAction,QuitAction}
-function chooseResume(info,notice) {
- return new Promise(resolve=>{
-  const dialog=Modal.confirm({
-   title:'发现未完成的采集',content:<ResumeDetails info={info} notice={notice}/>,
-   onCancel:()=>resolve(null),
-   footer:()=>{
-    const choose=value=>{dialog.destroy();resolve(value)}
-    return <Space wrap>
-     <Button onClick={()=>choose(null)}>取消</Button>
-     <Button onClick={()=>choose(false)}>从头运行</Button>
-     <Button type="primary" onClick={()=>choose(info)}>继续采集</Button>
-    </Space>
-   }
-  })
- })
-}
 function fillDraftUrl(task,url){
  const [first]=task.steps
  if(task.steps.length!==1 || first.nodeName!=='NavigateAction' || first.List.length)return task
@@ -329,37 +315,22 @@ function App({initialTabId}){
   if(autoPreview && s.nodeName!=='TelegramAction')preview(s)
   else updata(s)
  }
- const loadTask=(t,stored=false)=>{if(!t||typeof t!=='object')throw Error('无效任务格式');const parsed=normalize(t.step??t.task??t),r=stored?parsed:portable(parsed);stopPicking();setText(null);setSessionDiagnostic(null);setMode('auto');setSample(null);initialized.current=true;revision.current++;setRoot(r);setProxy(r.proxy||'');setMseOrigin(r.mseOrigin||'');setHeadless(Boolean(r.headless));setId(r.steps[0]?.key);setName(t.name||'导入任务');setSaved(stored?t.id||null:null);setResult(null);setSelection(null)}
- const save=async()=>{const r=await native({type:'saveWorkflow',id:saved,name,task:root});setSaved(r.id);setNotice('已保存 '+r.name);return r}
+ const loadTask=(t,stored=false)=>{
+  const r=stored?normalize(t.task):t.step
+  stopPicking();setText(null);setSessionDiagnostic(null);setMode('auto');setSample(null)
+  initialized.current=true;revision.current++
+  setRoot(r);setProxy(r.proxy||'');setMseOrigin(r.mseOrigin||'');setHeadless(Boolean(r.headless))
+  setId(r.steps[0]?.key);setName(t.name);setSaved(stored?t.id:null);setResult(null);setSelection(null)
+ }
+ const save=async(task=root)=>{const r=await native({type:'saveWorkflow',id:saved,name,task});setSaved(r.id);setNotice('已保存 '+r.name);return r}
  const runTask=schedule=>go(async()=>{
-  const {web,telegram}=taskSources
-  if(!root.steps.length)throw Error('请先添加采集节点')
-  if(root.steps[0].nodeName==='NavigateAction'&&!root.steps[0].List.some(x=>String(x.value||'').trim()))
-   throw Error('请在打开网页节点填写网址，或添加当前网页')
-  if(schedule) {
-   validateTask(root)
-   validateSchedule(schedule)
-  }
-  const consent=confirmSources(telegram)
-  const profile=web&&root.profileId?(await native({type:'profileList'})).profiles.find(p=>p.id===root.profileId):null
-  if(web&&root.profileId&&!profile)throw Error('专用会话不存在，请重新选择')
-  if(profile?.busy)throw Error('请先关闭正在使用的专用浏览器')
-  let description=web?'确认运行完整任务？其中可能包含点击、输入或提交操作。':'确认运行完整任务？'
-  if(schedule)description='立即运行并在每轮结束 '+schedule.minutes+' 分钟后再次采集，共 '+schedule.rounds+' 次。'+(schedule.background?'关闭编辑器后仍将运行，退出浏览器结束。':'关闭编辑器即停止。')
-  const capture=web?videoOrigin(root):''
-  const notice=consent.text+(profile?'\n使用本地专用会话「'+profile.name+'」，任务操作会影响该会话。':'')+
-     (capture?'\n将在 '+capture+' 自动播放并推进所选分段视频。请确认有权保存这些未加密视频。':'')
-  const info=saved&&web&&!telegram.length?(await native({type:'resumeInfo',id:saved,task:root})).resume:null
-  const resume=info?await chooseResume(info,notice):false
-  if (resume===null || (!info && !confirm(description+notice))) return
+  const plan=await prepareRun(structuredClone(root),{id:saved,name,save,schedule})
+  if(!plan)return
+  const {web,request}=plan
   const controller=new AbortController()
   setRun(controller)
   const {signal}=controller
   try {
-   const {id,revision}=resume?{id:saved}:await save()
-   if(schedule && !revision) throw Error('本地服务不支持定时采集，请更新后重试')
-   const request={type:'run',id,...(capture?{confirmMseOrigin:capture}:{}),...(resume?{resume}:{}),...consent.request,...(profile?{confirmProfileId:profile.id}:{}),
-    ...(schedule?{telegramScheduleRevision:revision}:{})}
    if(schedule?.background) {
     await backgroundCommand('start',{schedule,request,name})
     setNotice('已启动 Telegram 后台定时采集，可在数据管理中查看每轮结果')
@@ -403,7 +374,7 @@ function App({initialTabId}){
   '新建 Telegram 任务':newTelegram,
   任务管理:()=>setManageTasks(true),
   导入任务文件:()=>{setImportText('');setImportError('');setImportOpen(true)},
-  导出任务:()=>download({name,step:portable(root)},'yunmi-task.json')
+  导出任务:()=>go(()=>downloadTask({name,task:root}))
  }
  const tools={
   专用会话:!telegramOnly&&(()=>setProfilesOpen(true)),
@@ -427,13 +398,21 @@ function App({initialTabId}){
    schedule={telegramOnly&&root.steps.every(s=>s.nodeName==='TelegramAction'&&s.incremental)}/>
  <section className="navigation web-only"><select aria-label="目标网页" value={tabId||''} disabled={busy} onFocus={()=>refreshTargets().catch(fail)} onChange={e=>{const next=Number(e.target.value)||null;if(next===tabId)return;setTabId(next)}}><option value="">选择目标网页</option>{tabId&&!targets.some(t=>t.id===tabId)&&<option value={tabId}>{url||'当前网页'}</option>}{targets.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}</select><Button aria-label="后退" disabled={!tabId||busy} onClick={()=>go(()=>chrome.tabs.goBack(tabId))}>←</Button><Button disabled={!tabId||busy} onClick={()=>go(()=>chrome.tabs.reload(tabId))}>刷新</Button><Input aria-label="网页地址" value={url} onChange={e=>setUrl(e.target.value)} onPressEnter={()=>go(()=>navigate(url))}/><Button aria-label="打开" disabled={busy} onClick={()=>go(()=>navigate(url))}>打开</Button><Button disabled={!tabId||busy} onClick={()=>go(async()=>{const t=await chrome.tabs.update(tabId,{active:true});await chrome.windows.update(t.windowId,{focused:true})})}>查看网页</Button><Switch disabled={!tabId||busy} checked={edit} checkedChildren="编辑" unCheckedChildren="浏览" onChange={pick}/></section>
  <ScheduleStatus/>
+ <TaskManager open={manageTasks} onOpen={()=>setManageTasks(true)} editorBusy={busy} onClose={()=>setManageTasks(false)} onLoad={t=>{loadTask(t,true);setNotice('已打开任务「'+t.name+'」');setManageTasks(false)}} onChanged={(action,t)=>{if(saved===t.id){if(action==='delete')setSaved(null);else if(action==='rename')setName(t.name)}}}/>
  <div className="status-line"><div role="status" className="status">{notice}</div><small data-testid="yunmi-build-version">v{__YUNMI_BUILD_VERSION__}{__YUNMI_BUILD_VERSION__!==chrome.runtime.getManifest().version&&<strong> · 版本不一致，请重新构建编辑器</strong>}</small></div><div className="preview-mode web-only"><Checkbox checked={autoPreview} onChange={e=>setAutoPreview(e.target.checked)}>点击流程节点时执行网页操作</Checkbox>{root.profileId&&<small>已绑定专用会话</small>}</div>
  <div className="workspace"><aside hidden={telegramOnly&&!result}>{!telegramOnly&&<><h3>网页操作</h3><p>目标网页位于真实 Chrome 标签页，可与编辑器并排显示。</p><Space wrap>{Boolean(selection?.similarityCount)&&<Button onClick={()=>go(()=>command('YUNMI_SELECT_SIMILAR'))}>一键选中相似元素（{selection.similarityCount}）</Button>}{selection&&!selection.useLoop&&only&&<Button onClick={()=>setText('')}>输入文字</Button>}{selection&&only&&<Button onClick={()=>go(()=>doOperation('click'))}>点击按钮</Button>}{selection&&!selection.useLoop&&only&&<Button onClick={()=>go(()=>doOperation('repeat'))}>循环点击</Button>}{selection&&<Button onClick={()=>go(()=>doOperation('extract'))}>采集数据</Button>}{selection&&<Button onClick={()=>go(()=>doOperation('video'))}>采集视频</Button>}{selection&&!selection.useLoop&&only&&<Button onClick={()=>go(()=>doOperation('branch'))}>条件分支</Button>}{selection&&<Button onClick={()=>go(async()=>{await command('YUNMI_CLEAR');setSelection(null)})}>取消选择</Button>}</Space>{selection?<details><summary>所选元素详情</summary><pre>{JSON.stringify(selection,null,2)}</pre></details>:<p>切换到编辑模式，在网页上点选要采集的内容。</p>}</>}{result&&<><h3>采集结果 {result.count} 条</h3><p>媒体文件 {result.assetCount||0} 个引用；媒体失败 {result.mediaFailures||0} 项</p><ChatReport stats={result.telegramStats}/><details><summary>结果预览与保存位置</summary><pre>{JSON.stringify(result.preview,null,2)}</pre><small>结果编号 {result.resultId}；媒体文件目录：{result.downloadDir||'暂无'}</small></details><Button onClick={()=>chrome.tabs.create({url:chrome.runtime.getURL('data.html')+'?id='+encodeURIComponent(result.resultId)}).catch(fail)}>查看完整数据表</Button><Button onClick={()=>go(async()=>{const bytes=await readResultBytes(native,result.resultId);downloadBlob(new Blob([bytes],{type:'application/json'}),'yunmi-results.json')})}>导出完整结果</Button></>}</aside>
  <section className="right"><div className="flow-area" style={{height:top}}><div className="palette">{Object.entries(labels).map(([type,label])=><button key={type} disabled={busy} draggable onDragStart={e=>e.dataTransfer.setData('application/yunmi-type',type)} onClick={()=>{try{insert(newNode(type))}catch(e){fail(e)}}}>{label}</button>)}</div><div className="canvas"><Space wrap><select aria-label="插入位置" value={mode} onChange={e=>setMode(e.target.value)}><option value="auto">自动插入</option><option value="before">前方</option><option value="after">后方</option><option value="child">子流程</option><option value="wrap">外层包裹（容器）</option><option value="root">根级</option></select><Button disabled={busy||!node} onClick={()=>{move(root,id,-1);redraw()}}>上移</Button><Button disabled={busy||!node} onClick={()=>{move(root,id,1);redraw()}}>下移</Button><button type="button" className="delete-node" aria-label="删除当前节点" disabled={busy||!node} onClick={()=>{setId(remove(root,id));redraw()}}>删除</button></Space>{renderSteps(root.steps)}</div></div><input aria-label="流程图高度" className="resize" type="range" min="180" max="700" value={top} onChange={e=>setTop(Number(e.target.value))}/><div className="properties"><Space><h3>{node?.nodeName==='TelegramAction'?'Telegram 消息':'节点配置'}</h3><Button aria-label={node?.nodeName==='TelegramAction'?'预览消息':'预览 / 执行当前节点'} disabled={!node||busy} onClick={()=>preview(node)}>{node?.nodeName==='TelegramAction'?'预览消息':'预览 / 执行当前节点'}</Button></Space>
  {node?.nodeName==='LoopAction'&&<Pagination node={node} nested={ancestors(root,id).some(n=>n.nodeName==='LoopAction')} selection={selection} redraw={redraw} busy={busy}/>}
  {node?.nodeName==='BranchAction'&&<p>勾选数据查重后，本次运行在此节点再次遇到相同的已提取字段和值时执行子流程。查重不会自动删除记录。</p>}
  {Panel?<Panel key={node.key} s={node} redraw={redraw} go={go} sample={sample?.key===node.key?sample:null} header={header} calc={calc} updata={()=>updata(node)} currentUrl={targetUrl.current} cookie={addCurrentSession} profileId={root.profileId} openProfiles={()=>setProfilesOpen(true)} diagnostic={sessionDiagnostic} emptySession={()=>go(async()=>{if(node?.nodeName!=='CookieAction')return;node.List.push([]);redraw();setNotice('已添加空会话（第 '+node.List.length+' 组）')})} busy={busy} split={()=>go(async()=>{const base=await scope(node);const xs=await command('YUNMI_XPATHS',{list:node.List.map(x=>base+x.value)});node.List=xs.map(value=>({value:base&&value.startsWith(base)?value.slice(base.length):value}));redraw()})}/>:<p>选择流程节点以编辑属性</p>}</div></section></div>
- <Modal title="导入任务文件" open={importOpen} destroyOnClose onCancel={()=>setImportOpen(false)} footer={<Space><Button onClick={()=>setImportOpen(false)}>取消</Button><Button type="primary" disabled={!importText.trim()} onClick={()=>{try{const t=JSON.parse(importText);loadTask(t);setImportOpen(false);setNotice('任务导入成功')}catch(e){setImportError(e.message||String(e))}}}>确认导入任务</Button></Space>}><p>选择任务 JSON 文件，或直接粘贴原版导出的 JSON 内容。</p><input type="file" aria-label="选择任务 JSON 文件" accept=".json,application/json" onChange={async e=>{try{const file=e.target.files?.[0];if(!file)return;if(file.size>2*1024*1024)throw Error('任务文件超过 2 MB');setImportText(await file.text());setImportError('')}catch(err){setImportError(err.message)}}}/><Input.TextArea aria-label="任务 JSON 内容" rows={8} value={importText} onChange={e=>{setImportText(e.target.value);setImportError('')}} placeholder="粘贴任务 JSON"/>{importError&&<p role="alert" style={{color:'#b42318'}}>{importError}</p>}</Modal>
+ <Modal title="导入任务文件" open={importOpen} destroyOnClose onCancel={()=>setImportOpen(false)} footer={<Space><Button onClick={()=>setImportOpen(false)}>取消</Button><Button type="primary" disabled={!importText.trim()} onClick={()=>{try{loadTask(parseTask(importText));setImportOpen(false);setNotice('任务导入成功')}catch(e){setImportError(e.message||String(e))}}}>确认导入任务</Button></Space>}><p>选择原版 .kld 或 .json 文件，也可直接粘贴任务内容。导入后会替换当前草稿。</p>
+ <input type="file" aria-label="选择任务 JSON 文件" accept={taskFiles} onChange={async e=>{
+  const file=e.target.files?.[0]
+  if(!file)return
+  e.target.value=''
+  setImportText('');setImportError('')
+  try{setImportText(JSON.stringify(await readTaskFile(file),null,2))}catch(err){setImportError(err.message)}
+ }}/><Input.TextArea aria-label="任务 JSON 内容" rows={8} value={importText} onChange={e=>{setImportText(e.target.value);setImportError('')}} placeholder="粘贴任务 JSON"/>{importError&&<p role="alert" style={{color:'#b42318'}}>{importError}</p>}</Modal>
  <ProfileManager open={profilesOpen} onClose={()=>setProfilesOpen(false)} profileId={root.profileId} currentUrl={targetUrl.current||url} onSelect={value=>{if(value)root.profileId=value;else delete root.profileId;redraw();setNotice(value?'已绑定专用会话，请保存任务':'已恢复普通会话模式')}} onOpenBrowser={async(profile,loginUrl)=>{
   const u=new URL(loginUrl)
   if(!['http:','https:'].includes(u.protocol)||u.username||u.password)throw Error('请输入普通 HTTP(S) 网页地址')
@@ -448,7 +427,6 @@ function App({initialTabId}){
    }finally{setRun(null)}
   })
  }}/>
- <TaskManager open={manageTasks} onClose={()=>setManageTasks(false)} onLoad={t=>{loadTask(t,true);setNotice('已打开任务「'+t.name+'」');setManageTasks(false)}} onChanged={(action,t)=>{if(saved===t.id){if(action==='delete')setSaved(null);else if(action==='rename')setName(t.name)}}}/>
  <Modal title="输入文字" open={text!==null} onCancel={()=>setText(null)} onOk={()=>go(async()=>{await doOperation('text',text);setText(null)})}><Input value={text||''} onChange={e=>setText(e.target.value)}/></Modal>
  <Modal title="浏览器设置" open={settings} onCancel={()=>setSettings(false)} onOk={()=>go(async()=>{if(proxy){const u=new URL(proxy);if(!['http:','https:','socks5:'].includes(u.protocol))throw Error('代理仅支持 HTTP、HTTPS 或 SOCKS5')}try{root.mseOrigin=normalizeCaptureOrigin(mseOrigin.trim())||undefined}catch{throw Error('请输入完整网站源地址，例如 https://example.com')}root.proxy=proxy||undefined;root.headless=headless;redraw();setSettings(false)})}><p>代理仅作用于独立任务浏览器，不会更改当前 Chrome 的网络设置。</p><Input placeholder="代理服务器，例如 http://127.0.0.1:7890" value={proxy} onChange={e=>setProxy(e.target.value)}/><p style={{marginTop:12}}>MSE 视频网站（单站任务留空自动识别，多站或跳转时填写播放器所在网站）</p><Space wrap><Input aria-label="MSE 授权网站" placeholder="https://example.com" value={mseOrigin} onChange={e=>setMseOrigin(e.target.value)}/><Button disabled={!url} onClick={()=>{try{setMseOrigin(new URL(url).origin)}catch{}}}>使用当前网站</Button></Space><Checkbox checked={headless} onChange={e=>setHeadless(e.target.checked)}>后台运行（不显示独立 Chrome 窗口）</Checkbox><p>会话节点可读取当前页面 Cookie（需主动点击添加），也可导入 JSON。遇到会话读取问题，请使用「工具 → 专用会话」。自定义 User-Agent 不执行，避免伪造浏览器身份。开发者工具使用 Chrome 原生 F12。</p></Modal>
  </main>

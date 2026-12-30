@@ -130,7 +130,6 @@ async function dispatch(m,{signal,onProgress}={}){
             if(task?.mseOrigin)require('../media-origin.cjs').normalizeCaptureOrigin(task.mseOrigin)
             if(task?.proxy){const proxy=new URL(task.proxy);if(!['http:','https:','socks5:'].includes(proxy.protocol))throw Error('UNSUPPORTED_PROXY_PROTOCOL')}
             const id=m.id||randomUUID()
-            if(m.id)await read(id,'-task')
             const old=m.id?await read(id,'-task'):null
             const item={id,name:String(m.name||'新建任务').slice(0,100),step:task,createdAt:old?.createdAt||new Date().toISOString(),updatedAt:new Date().toISOString()}
             await write(id,'-task',item)
@@ -176,15 +175,17 @@ async function dispatch(m,{signal,onProgress}={}){
         }
         case 'load':{
             const task=await read(m.id,'-task')
-            return {id:task.id,name:task.name,task:task.step}
+            return {id:task.id,name:task.name,task:task.step,revision:revisionOf(task)}
         }
         case 'resumeInfo':{
             const saved=await read(m.id,'-task')
             const match=await findResume(saved,m.task,read)
-            return {resume:match?.info||null}
+            return {resume:match?.info||null,revision:revisionOf(saved)}
         }
         case 'run':{
             const saved=await read(m.id,'-task')
+            if (m.taskRevision!==undefined && m.taskRevision!==revisionOf(saved))
+                throw Error('任务配置已更改，请重新确认后运行')
             if (m.telegramScheduleRevision!==undefined) {
                 if (m.telegramScheduleRevision!==revisionOf(saved))
                     throw Error('任务配置已更改，定时采集已停止，请重新确认')

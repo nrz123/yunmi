@@ -19,7 +19,20 @@ function watchRun(expire,idleMs=15*60*1000,limitMs=24*60*60*1000) {
     }
 }
 
-function request(message,{signal,onProgress,timeoutMs,runtime=globalThis.chrome?.runtime}={}){
+// The extension's editors and its scheduler share one lock per task.
+// Never queue a second run that might start later without the user noticing.
+function request(message,options={}){
+    if(message.type==='saveWorkflow'&&new TextEncoder().encode(JSON.stringify(message)).length>256*1024)
+        return Promise.reject(Error('任务配置超过本地服务的 256 KiB 消息上限，请缩短网址或会话列表后重试'))
+    const locks=globalThis.chrome?.runtime && globalThis.navigator?.locks
+    if(!locks||!message.id||!['run','saveWorkflow','deleteTask','renameTask'].includes(message.type))
+        return exchange(message,options)
+    return locks.request('yunmi-task-'+message.id,{ifAvailable:true},lock=>{
+        if(!lock)throw Error('该任务正在执行或保存，请稍后重试')
+        return exchange(message,options)
+    })
+}
+function exchange(message,{signal,onProgress,timeoutMs,runtime=globalThis.chrome?.runtime}){
     return new Promise((resolve,reject)=>{
         if(signal?.aborted){reject(Error('TASK_CANCELLED'));return}
         let port
