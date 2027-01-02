@@ -11,7 +11,7 @@ import TelegramAction from './TelegramAction.jsx'
 import {sources,validate} from '../telegram/schema.cjs'
 import React,{useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {Button,Input,Switch,Space,Modal,message,Checkbox} from 'antd'
+import {Button,Input,Switch,Space,Modal,message,Checkbox,Dropdown} from 'antd'
 import 'antd/dist/reset.css'
 import './editor.css'
 import NavigateAction from './NavigateAction.jsx'
@@ -38,6 +38,24 @@ function fillDraftUrl(task,url){
  const [first]=task.steps
  if(task.steps.length!==1 || first.nodeName!=='NavigateAction' || first.List.length)return task
  return {...task,steps:[{...first,List:[{value:url}]}]}
+}
+// Update the selected property in place. The original task may only contain
+// an obsolete ID, with no evidence to infer which replacement is correct.
+function UpdateLocator({node,selection,inLoop,busy,apply}){
+ if(!node||!selection||selection.useLoop&&selection.absXPaths?.length)return null
+ const list=node.nodeName==='LoopAction'
+ if(list?(!selection.useLoop||inLoop):selection.useLoop&&!inLoop)return null
+ let targets
+ if(list)targets=node.List
+ else if(node.nodeName==='ExtractDataAction')
+  targets=node.List.filter(f=>!['URL','Title','Time','Source','Value'].includes(f.type))
+ else if(['ClickAction','EnterTextAction','EditAction','BranchAction'].includes(node.nodeName)&&!node.CheckData)
+  targets=[node]
+ if(!targets?.length)return null
+ const title=list?'更新列表定位':'更新定位'
+ if(targets.length===1)return <Button disabled={busy} onClick={()=>apply(targets[0])}>{title}</Button>
+ const items=targets.map((target,i)=>({key:String(i),label:(i+1)+' · '+(target.name||target.value||target.key),onClick:()=>apply(target)}))
+ return <Dropdown menu={{items}} trigger={['click']} disabled={busy}><Button>{title}</Button></Dropdown>
 }
 function App({initialTabId}){
  const [tabId,setTabId]=useState(initialTabId),[targets,setTargets]=useState([]),[manageTasks,setManageTasks]=useState(false)
@@ -180,10 +198,10 @@ function App({initialTabId}){
   setNotice('已添加当前网页会话：'+cookies.length+' 个 Cookie（第 '+target.List.length+' 组）')
  })
  const insert=n=>{const target=find(root,id)?.node;if(mode==='wrap'||(mode==='auto'&&n.nodeName==='CookieAction'&&target?.nodeName==='NavigateAction'))wrap(root,id,n);else add(root,id,n,mode);setId(n.key);redraw()}
- const doOperation=async(type,value)=>{
+ const parentLoop=ancestors(root,id).findLast(s=>s.nodeName==='LoopAction')
+ const resolveSelection=async(type,loop)=>{
   if(!selection)throw Error('请先在当前网页选择元素')
   const epoch=pageEpoch.current
-  const loop=node&&[...ancestors(root,id),node].findLast(s=>s.nodeName==='LoopAction')
   let input=selection
   if(type==='video'&&!selection.useLoop){
    const paths=await command('YUNMI_VIDEO_PATHS',{paths:selection.absXPaths})
@@ -195,6 +213,40 @@ function App({initialTabId}){
    input=await command('YUNMI_IN_ROWS',{list,selection:input})
   }
   if(epoch!==pageEpoch.current)throw Error('网页已切换，请重新选择元素')
+  return input
+ }
+ const updateLocator=target=>go(async()=>{
+  const epoch=pageEpoch.current
+  const list=node.nodeName==='LoopAction'
+  const video=node.nodeName==='ExtractDataAction'&&target.type==='VIDEO'
+  const input=await resolveSelection(video?'video':'extract',parentLoop)
+  if(list||!parentLoop){
+   const paths=list?[input.loopXPath]:input.absXPaths
+   const matches=await command('YUNMI_XPATHS',{list:paths})
+   if(list?matches.length<2:matches.length!==1)throw Error('网页元素已变化，请重新选择')
+  }
+  if(epoch!==pageEpoch.current)throw Error('网页已切换，请重新选择元素')
+  if(list)target.value=input.loopXPath
+  else{
+   const paths=parentLoop?input.relXPaths:input.absXPaths
+   if(paths.length!==1)throw Error('请只选择一个目标')
+   target.XPath=paths[0]
+   if(node.nodeName==='ExtractDataAction'){
+    delete target.hint
+    delete target.SampleText
+    for(const rule of target.regs||[])delete rule.result
+    if(!video&&input.fieldHints?.[0])target.hint=input.fieldHints[0]
+   }
+  }
+  revision.current++
+  redraw();setSelection(null)
+  await command('YUNMI_CLEAR')
+  setNotice('定位已更新，请检查后保存任务')
+ })
+ const doOperation=async(type,value)=>{
+  const epoch=pageEpoch.current
+  const loop=node?.nodeName==='LoopAction'?node:parentLoop
+  const input=await resolveSelection(type,loop)
   const {node:n,selected}=operation(input,type,value,header,!!loop)
   if(['extract','video'].includes(type)&&n===selected&&node?.nodeName==='ExtractDataAction'){
    node.List.push(...selected.List)
@@ -400,7 +452,7 @@ function App({initialTabId}){
  <ScheduleStatus/>
  <TaskManager open={manageTasks} onOpen={()=>setManageTasks(true)} editorBusy={busy} onClose={()=>setManageTasks(false)} onLoad={t=>{loadTask(t,true);setNotice('已打开任务「'+t.name+'」');setManageTasks(false)}} onChanged={(action,t)=>{if(saved===t.id){if(action==='delete')setSaved(null);else if(action==='rename')setName(t.name)}}}/>
  <div className="status-line"><div role="status" className="status">{notice}</div><small data-testid="yunmi-build-version">v{__YUNMI_BUILD_VERSION__}{__YUNMI_BUILD_VERSION__!==chrome.runtime.getManifest().version&&<strong> · 版本不一致，请重新构建编辑器</strong>}</small></div><div className="preview-mode web-only"><Checkbox checked={autoPreview} onChange={e=>setAutoPreview(e.target.checked)}>点击流程节点时执行网页操作</Checkbox>{root.profileId&&<small>已绑定专用会话</small>}</div>
- <div className="workspace"><aside hidden={telegramOnly&&!result}>{!telegramOnly&&<><h3>网页操作</h3><p>目标网页位于真实 Chrome 标签页，可与编辑器并排显示。</p><Space wrap>{Boolean(selection?.similarityCount)&&<Button onClick={()=>go(()=>command('YUNMI_SELECT_SIMILAR'))}>一键选中相似元素（{selection.similarityCount}）</Button>}{selection&&!selection.useLoop&&only&&<Button onClick={()=>setText('')}>输入文字</Button>}{selection&&only&&<Button onClick={()=>go(()=>doOperation('click'))}>点击按钮</Button>}{selection&&!selection.useLoop&&only&&<Button onClick={()=>go(()=>doOperation('repeat'))}>循环点击</Button>}{selection&&<Button onClick={()=>go(()=>doOperation('extract'))}>采集数据</Button>}{selection&&<Button onClick={()=>go(()=>doOperation('video'))}>采集视频</Button>}{selection&&!selection.useLoop&&only&&<Button onClick={()=>go(()=>doOperation('branch'))}>条件分支</Button>}{selection&&<Button onClick={()=>go(async()=>{await command('YUNMI_CLEAR');setSelection(null)})}>取消选择</Button>}</Space>{selection?<details><summary>所选元素详情</summary><pre>{JSON.stringify(selection,null,2)}</pre></details>:<p>切换到编辑模式，在网页上点选要采集的内容。</p>}</>}{result&&<><h3>采集结果 {result.count} 条</h3><p>媒体文件 {result.assetCount||0} 个引用；媒体失败 {result.mediaFailures||0} 项</p><ChatReport stats={result.telegramStats}/><details><summary>结果预览与保存位置</summary><pre>{JSON.stringify(result.preview,null,2)}</pre><small>结果编号 {result.resultId}；媒体文件目录：{result.downloadDir||'暂无'}</small></details><Button onClick={()=>chrome.tabs.create({url:chrome.runtime.getURL('data.html')+'?id='+encodeURIComponent(result.resultId)}).catch(fail)}>查看完整数据表</Button><Button onClick={()=>go(async()=>{const bytes=await readResultBytes(native,result.resultId);downloadBlob(new Blob([bytes],{type:'application/json'}),'yunmi-results.json')})}>导出完整结果</Button></>}</aside>
+ <div className="workspace"><aside hidden={telegramOnly&&!result}>{!telegramOnly&&<><h3>网页操作</h3><p>目标网页位于真实 Chrome 标签页，可与编辑器并排显示。</p><Space wrap>{Boolean(selection?.similarityCount)&&<Button onClick={()=>go(()=>command('YUNMI_SELECT_SIMILAR'))}>一键选中相似元素（{selection.similarityCount}）</Button>}{only&&<UpdateLocator node={node} selection={selection} inLoop={!!parentLoop} busy={busy} apply={updateLocator}/>}{selection&&!selection.useLoop&&only&&<Button onClick={()=>setText('')}>输入文字</Button>}{selection&&only&&<Button onClick={()=>go(()=>doOperation('click'))}>点击按钮</Button>}{selection&&!selection.useLoop&&only&&<Button onClick={()=>go(()=>doOperation('repeat'))}>循环点击</Button>}{selection&&<Button onClick={()=>go(()=>doOperation('extract'))}>采集数据</Button>}{selection&&<Button onClick={()=>go(()=>doOperation('video'))}>采集视频</Button>}{selection&&!selection.useLoop&&only&&<Button onClick={()=>go(()=>doOperation('branch'))}>条件分支</Button>}{selection&&<Button onClick={()=>go(async()=>{await command('YUNMI_CLEAR');setSelection(null)})}>取消选择</Button>}</Space>{selection?<details><summary>所选元素详情</summary><pre>{JSON.stringify(selection,null,2)}</pre></details>:<p>切换到编辑模式，在网页上点选要采集的内容。</p>}</>}{result&&<><h3>采集结果 {result.count} 条</h3><p>媒体文件 {result.assetCount||0} 个引用；媒体失败 {result.mediaFailures||0} 项</p><ChatReport stats={result.telegramStats}/><details><summary>结果预览与保存位置</summary><pre>{JSON.stringify(result.preview,null,2)}</pre><small>结果编号 {result.resultId}；媒体文件目录：{result.downloadDir||'暂无'}</small></details><Button onClick={()=>chrome.tabs.create({url:chrome.runtime.getURL('data.html')+'?id='+encodeURIComponent(result.resultId)}).catch(fail)}>查看完整数据表</Button><Button onClick={()=>go(async()=>{const bytes=await readResultBytes(native,result.resultId);downloadBlob(new Blob([bytes],{type:'application/json'}),'yunmi-results.json')})}>导出完整结果</Button></>}</aside>
  <section className="right"><div className="flow-area" style={{height:top}}><div className="palette">{Object.entries(labels).map(([type,label])=><button key={type} disabled={busy} draggable onDragStart={e=>e.dataTransfer.setData('application/yunmi-type',type)} onClick={()=>{try{insert(newNode(type))}catch(e){fail(e)}}}>{label}</button>)}</div><div className="canvas"><Space wrap><select aria-label="插入位置" value={mode} onChange={e=>setMode(e.target.value)}><option value="auto">自动插入</option><option value="before">前方</option><option value="after">后方</option><option value="child">子流程</option><option value="wrap">外层包裹（容器）</option><option value="root">根级</option></select><Button disabled={busy||!node} onClick={()=>{move(root,id,-1);redraw()}}>上移</Button><Button disabled={busy||!node} onClick={()=>{move(root,id,1);redraw()}}>下移</Button><button type="button" className="delete-node" aria-label="删除当前节点" disabled={busy||!node} onClick={()=>{setId(remove(root,id));redraw()}}>删除</button></Space>{renderSteps(root.steps)}</div></div><input aria-label="流程图高度" className="resize" type="range" min="180" max="700" value={top} onChange={e=>setTop(Number(e.target.value))}/><div className="properties"><Space><h3>{node?.nodeName==='TelegramAction'?'Telegram 消息':'节点配置'}</h3><Button aria-label={node?.nodeName==='TelegramAction'?'预览消息':'预览 / 执行当前节点'} disabled={!node||busy} onClick={()=>preview(node)}>{node?.nodeName==='TelegramAction'?'预览消息':'预览 / 执行当前节点'}</Button></Space>
  {node?.nodeName==='LoopAction'&&<Pagination node={node} nested={ancestors(root,id).some(n=>n.nodeName==='LoopAction')} selection={selection} redraw={redraw} busy={busy}/>}
  {node?.nodeName==='BranchAction'&&<p>勾选数据查重后，本次运行在此节点再次遇到相同的已提取字段和值时执行子流程。查重不会自动删除记录。</p>}

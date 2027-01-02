@@ -2,51 +2,105 @@
 (function (global) {
 'use strict'
 function create(emit = () => {}) {
-const getNodes = xpath => {
-    let result = document.evaluate(xpath, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null)
-    let arr = []
-    for (var i = 0; i < result.snapshotLength; i++) {
-        arr.push(result.snapshotItem(i))
-    }
-    return arr
+const snapshot=xpath=>document.evaluate(xpath,document,null,XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,null)
+function getNodes(xpath){
+    const result=snapshot(xpath)
+    return Array.from({length:result.snapshotLength},(_,i)=>result.snapshotItem(i))
 }
-let nodeXPath = node => {
-    let XPath = []
-    for (let p = node; p != document; p = p.parentNode) {
-        let children = p.parentNode.children
-        let index = 1
-        for (let i = 0; i < children.length; i++) {
-            if (children[i] == p) break
-            if (children[i].tagName == p.tagName) index++
-        }
-        const { tagName, id, className } = p
-        XPath.unshift({ tagName: tagName, index: index, id: id, className: typeof (className) == 'string' ? className.split(' ').filter(x => x) : [] })
-    }
-    return XPath
+// A single page view cannot prove that an ID survives a reload. Leave IDs
+// for explicit, user-written selectors. Never use form values as landmarks.
+const rowAttributes=['data-testid','data-test-id','data-test','data-qa','data-cy','data-field','itemprop']
+const attributes=[...rowAttributes,'name','aria-label','placeholder']
+const markers=[...attributes,'class']
+function stable(value){
+    return value && value.length<=96 && !/[\x00-\x1f]|\d{4}|(?:^|[-_:])\d+(?:$|[-_:])|[0-9a-f]{8,}|^(?:css-|sc-|el-id-|radix-|:r)/i.test(value)
 }
-// IDs are valid anchors only before a generalized (repeated) segment.
-// Relative field paths must never restart from a descendant's unique ID.
+function stableClasses(node){
+    return [...node.classList].filter(c=>stable(c)&&!/^(?:is-)?(?:active|selected|disabled|focus|hover|open|loading|hidden)$/i.test(c))
+}
 function literal(value) {
     const s=String(value)
     if(!s.includes("'"))return "'"+s+"'"
     if(!s.includes('"'))return '"'+s+'"'
     return 'concat('+s.split("'").map(v=>"'"+v+"'").join(',"\'",')+')'
 }
+const hasClass=c=>'contains(concat(" ",normalize-space(@class)," "),'+literal(' '+c+' ')+')'
+function predicates(node,classes){
+    const result=[]
+    for(const attr of attributes){
+        const value=node.getAttribute(attr)
+        if(stable(value))result.push('@'+attr+'='+literal(value))
+    }
+    if(node.matches('button,[role="button"]')){
+        const label=node.textContent.trim().replace(/\s+/g,' ')
+        if(label && label.length<=48 && !/\d/.test(label))result.push('normalize-space(.)='+literal(label))
+    }
+    result.push(...classes.slice(0,3).map(hasClass))
+    if(node.matches('input[type]'))result.push('@type='+literal(node.getAttribute('type')))
+    return result
+}
+function nodeXPath(node){
+    const path=[]
+    for(let p=node;p&&p!==document;p=p.parentNode){
+        let index=1
+        for(let sib=p.previousElementSibling;sib;sib=sib.previousElementSibling)if(sib.tagName===p.tagName)index++
+        const tagName=p.namespaceURI==='http://www.w3.org/1999/xhtml'?p.tagName:'*[local-name()='+literal(p.localName)+']'
+        const className=stableClasses(p)
+        path.unshift({tagName,index,className,element:p})
+    }
+    return path
+}
 function segment(x,withClass=false){
     let s='/'+x.tagName+(x.index?'['+x.index+']':'')
-    if(withClass&&!x.index)for(const c of x.className||[]){
-        s+='[contains(concat(" ",normalize-space(@class)," "),'+literal(' '+c+' ')+')]'
+    if(withClass&&!x.index){
+        for(const c of x.className)s+='['+hasClass(c)+']'
+        if(x.shared)s+='['+x.shared+']'
     }
     return s
 }
-function toXPath(path){
-    let s='', generalized=false
-    for(const x of path){
-        if(!x.index)generalized=true
-        if(x.id&&!generalized)s='//'+x.tagName+'[@id='+literal(x.id)+']'
-        else s+=segment(x,true)
+// Keep selectors ordinary XPath so the extension, Playwright and exported
+// tasks agree. A formerly unique anchor must not select the first of two.
+function fixedPath(path){
+    if(!path.length)return ''
+    const last=path.at(-1)
+    if(last.xpath)return last.xpath
+    let budget=24
+    function unique(step,prefix){
+        if(!step.element)return ''
+        step.tests??=predicates(step.element,step.className)
+        const candidates=step.tests.map(test=>'['+test+']')
+        if(!candidates.length&&/^(MAIN|FORM|H1|INPUT|SELECT|TEXTAREA|BUTTON|VIDEO)$/.test(step.tagName))
+            candidates.push('')
+        for(const predicate of candidates){
+            if(--budget<0)break
+            const xpath=prefix+'//'+step.tagName+predicate
+            const found=snapshot(xpath)
+            if(found.snapshotLength===1&&found.snapshotItem(0)===step.element)
+                return '('+xpath+')[last()=1]'
+        }
+        return ''
     }
-    return s
+    function positional(parts){
+        // A repeated feature cannot serve as an anchor. Still check it at
+        // the saved position in case another control has taken its place.
+        const guard=last.tests?.[0]
+        return relativeXPath(parts)+(guard?'['+guard+']':'')
+    }
+    for(let i=path.length-1;i>=Math.max(0,path.length-10)&&budget>0;i--){
+        const anchor=unique(path[i],'')
+        if(!anchor)continue
+        if(i===path.length-1)return last.xpath=anchor
+        // A common field (e.g. name="q") may be unique inside this form.
+        const scoped=unique(last,anchor)
+        if(scoped)return last.xpath=scoped
+        return last.xpath=anchor+positional(path.slice(i+1))
+    }
+    return last.xpath=positional(path)
+}
+function toXPath(path){
+    const start=path.findIndex(x=>!x.index)
+    if(start<0)return fixedPath(path)
+    return fixedPath(path.slice(0,start))+path.slice(start).map(x=>segment(x,true)).join('')
 }
 const relativeXPath=path=>path.map(x=>segment(x)).join('')
 let paused = false
@@ -125,16 +179,25 @@ function initloop(){
         if(parts.some(x=>!x||x.tagName!==parts[0].tagName))break
         const first=parts[0]
         const index=parts.every(x=>x.index===first.index)?first.index:undefined
-        const id=parts.every(x=>x.id===first.id)?first.id:undefined
+        if(index!==undefined&&!len){loopXPath.push(first);continue}
         const className=first.className.filter(c=>parts.every(x=>x.className.includes(c)))
-        if(index===undefined)len=j+1
-        loopXPath.push({tagName:first.tagName,index,id,className})
+        let shared
+        if(index===undefined){
+            len=j+1
+            for(const attr of rowAttributes){
+                const value=first.element.getAttribute(attr)
+                if(stable(value)&&parts.every(x=>x.element.getAttribute(attr)===value)){
+                    shared='@'+attr+'='+literal(value)
+                    break
+                }
+            }
+        }
+        loopXPath.push({tagName:first.tagName,index,className,shared})
     }
     // No repeated structural position was demonstrated.
     loopXPath.length=len
 }
 // Learn only structural markers shared by at least two example rows.
-const markers=['data-testid','data-field','itemprop','class']
 function matchesIn(row,{tag,attribute,value}) {
     return Array.from(row.getElementsByTagName(tag)).filter(node=>
         attribute==='class'?node.classList.contains(value):node.getAttribute(attribute)===value)
@@ -148,9 +211,9 @@ function fieldHints(rows,paths) {
         if (sample.some(el=>!el)) return null
         const first=sample[0],tag=first.tagName
         for (const attribute of markers) {
-            const values=attribute==='class'?[...first.classList].slice(0,6):[first.getAttribute(attribute)]
+            const values=attribute==='class'?stableClasses(first).slice(0,6):[first.getAttribute(attribute)]
             for (const value of values) {
-                if (!value || value.length>96) continue
+                if (!stable(value)) continue
                 const hint={path,tag,attribute,value}
                 if (rows.every((row,i)=>{
                     const found=matchesIn(row,hint)

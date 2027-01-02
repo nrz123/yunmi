@@ -10,6 +10,28 @@ const cases=[
  {name:'javascript-quotes',url:'https://quotes.toscrape.com/js/',list:"//div[contains(concat(' ',normalize-space(@class),' '),' quote ')]",field:"/span[contains(concat(' ',normalize-space(@class),' '),' text ')]",expected:10},
  {name:'delayed-quotes',url:'https://quotes.toscrape.com/js-delayed/',list:"//div[contains(concat(' ',normalize-space(@class),' '),' quote ')]",field:"/span[contains(concat(' ',normalize-space(@class),' '),' text ')]",expected:10}
 ]
+// Use the public sandbox's real product grid, changing only local DOM IDs.
+async function checkIdReuse(adapter){
+ const picked=await adapter.page.evaluate(()=>{
+  let selection
+  const picker=YunmiDOM.create(s=>selection=s)
+  const link=document.querySelector('article.product_pod h3 a')
+  link.id='ym-test-1309'
+  picker.start()
+  try{link.click()}finally{picker.stop()}
+  return {xpath:selection.absXPaths[0],href:link.href}
+ })
+ await adapter.reload()
+ const same=await adapter.page.evaluate(({xpath,href})=>{
+  const [first,other]=document.querySelectorAll('article.product_pod h3 a')
+  first.id='ym-test-2471'
+  other.id='ym-test-1309'
+  const matches=YunmiDOM.create().getNodes(xpath)
+  return matches.length===1 && matches[0]===first && first.href===href
+ },picked)
+ assert.ok(same,'The reused ID redirected the selected product')
+ return 'PASS'
+}
 async function main(){
  const adapter=new ChromeAdapter()
  try{
@@ -39,6 +61,7 @@ async function main(){
     }})
     if(row.scrollBatches)row.scrollTrace=await adapter.page.evaluate(()=>window.scrollTrace)
     row.elapsedMs=Date.now()-start
+    if(spec.name==='static-books')row.dynamicIdReuse=await checkIdReuse(adapter)
     row.count=records.length
     row.nonempty=records.filter(r=>r[0]?.value?.trim()).length
     row.unique=new Set(records.map(r=>r[0]?.value)).size

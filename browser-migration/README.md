@@ -2,6 +2,18 @@
 
 This branch replaces Electron's embedded WebContentsView and IPC bridge with a Chrome extension UI plus a local Native Messaging runner. The original Electron application and its `src/browser.js` task JSON remain unchanged on the main branch. The extension is not an iframe browser: it controls the user's real Chrome tab for element selection/preview and launches a separate, isolated Chrome context for task execution (visible by default; optional headless mode).
 
+## 0.9.1 · 网页刷新后 ID 变化
+
+更新扩展后重新加载云觅，并刷新已打开的目标网页。新点选的元素会自动生成不依赖 ID 的 XPath。云觅优先检查测试属性、字段标记、名称和无障碍标签，也可使用简短按钮文字、类名或父级范围。只在当前页能唯一识别目标时才使用这些特征。如果该特征随后同时匹配多个元素，会返回空匹配，避免默认点击第一个。列表仍可匹配多行。
+
+**修复已保存的定位**
+
+1. 载入原任务。为避免旧按钮触发操作，先取消勾选 **点击流程节点时执行网页操作**。在流程图选中需要修改的节点。
+2. 打开目标网页，切到编辑模式，点选正确的元素，然后点 **更新定位**。提取节点有多个字段时，选择要替换的字段。检查结果后保存任务。
+3. 如果外层列表也引用了旧 ID，先选中 **元素列表** 节点，点选两行中相同位置的元素，接受相似元素，再点 **更新列表定位**。行内字段继续使用相对路径。翻页和滚动区域可以在列表设置里重新点选。
+
+旧任务和手写 XPath 按原值执行。只有旧 ID 的任务需要重新点选，无法通过过期 ID 确认元素身份。页面没有可区分的特征时会按节点层级和位置定位，此时页面重新排版仍可能改变匹配结果。修改定位后，原来的采集断点可能不再适用。
+
 ## 0.9.0 · 从任务列表运行，导入原版任务
 
 更新同一分支的本地服务和扩展。在 `browser-migration` 目录执行 `npm.cmd run build:editor`，然后在 Chrome 扩展管理页重新加载并打开编辑器。如果注册路径和扩展 ID 没有变化，可以沿用现有注册。

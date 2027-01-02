@@ -81,5 +81,30 @@ test('canvas clicks execute selected node immediately, repeated clicks, nested s
   await status('编辑模式已启用')
   await tab.locator('#title').click()
   await p.getByRole('button',{name:'采集数据',exact:true}).waitFor()
+  // An old task knows only an obsolete ID. Repair it without replaying
+  // the operation, then verify the saved input survives ID reuse.
+  await p.getByRole('button',{name:'取消选择',exact:true}).click()
+  await p.locator('.preview-mode input[type=checkbox]').uncheck()
+  await select('input')
+  await tab.evaluate(()=>{
+   const input=document.querySelector('input')
+   input.id='temporary-427'
+   input.name='query'
+   document.body.insertAdjacentHTML('afterbegin','<input id="input">')
+  })
+  await tab.locator('input[name=query]').click()
+  await p.getByRole('button',{name:'更新定位',exact:true}).click()
+  await status('定位已更新')
+  assert.deepEqual(await tab.locator('input').evaluateAll(nodes=>nodes.map(n=>n.value)),['',''])
+  await tab.evaluate(()=>document.querySelector('[name=query]').id='temporary-620')
+  await p.getByRole('button',{name:'预览 / 执行当前节点',exact:true}).click()
+  await status('已执行 输入文本')
+  assert.deepEqual(await tab.locator('input').evaluateAll(nodes=>nodes.map(n=>n.value)),['','Hello Yunmi'])
+  await p.getByRole('button',{name:'任务',exact:true}).click()
+  const [backup]=await Promise.all([p.waitForEvent('download'),p.getByRole('menuitem',{name:'导出任务',exact:true}).click()])
+  const repaired=JSON.parse(await fs.readFile(await backup.path(),'utf8')).step.steps
+  assert.equal(repaired.length,steps.length)
+  assert.match(repaired.find(s=>s.key==='input').XPath,/@name='query'/)
+  assert.equal(repaired.find(s=>s.key==='click').XPath,steps.find(s=>s.key==='click').XPath)
  }finally{await ctx?.close();if(server)await new Promise(r=>server.close(r));await fs.rm(root,{recursive:true,force:true})}
 })
